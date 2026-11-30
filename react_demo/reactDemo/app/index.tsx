@@ -2,12 +2,41 @@ import {
     View,
     Text,
     Pressable,
-    StyleSheet
+    StyleSheet,
+    Platform
 } from "react-native";
 
-import { useRouter } from "expo-router";
+import { 
+    useRouter,
+    Redirect 
+} from "expo-router";
 
+export default function IndexScreen() {
 
+    let isDesktop = false;
+
+    if (Platform.OS === "web" && typeof navigator !== "undefined") {
+        const ua = navigator.userAgent;
+
+        const isMobile =
+            /Android|iPhone|iPad|iPod|Mobile|Tablet/i.test(ua);
+
+        const isIPad =
+            /Macintosh/i.test(ua) && navigator.maxTouchPoints > 1;
+
+        const isDesktopOS =
+            /Windows NT|Macintosh|Linux|CrOS/i.test(ua);
+
+        isDesktop = isDesktopOS && !isMobile && !isIPad;
+    }
+
+    return (
+        <Redirect
+            href={isDesktop ? "/loginInstructor" : "/login"}
+        />
+    );
+}
+/*
 export default function IndexScreen() {
     const router = useRouter();
 
@@ -45,7 +74,7 @@ export default function IndexScreen() {
         </View>
     );
 }
-
+*/
 
 const styles = StyleSheet.create({
 
