@@ -5,6 +5,7 @@ import {
   Pressable,
   ActivityIndicator,
   ScrollView,
+  RefreshControl,
   Image,
 } from "react-native";
 import { useEffect, useRef, useState } from "react";
@@ -106,6 +107,7 @@ export default function CheckInScreen() {
   } = usePresenceTracking();
 
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [showCamera, setShowCamera] = useState(false);
   const [cameraReady, setCameraReady] = useState(false);
   const [scanning, setScanning] = useState(false);
@@ -198,6 +200,39 @@ export default function CheckInScreen() {
       }
     } catch (err) {
       console.log("Attendance status error:", err);
+    }
+  }
+
+  async function refreshScreen() {
+    if (refreshing || scanningRef.current || showCamera) {
+      return;
+    }
+
+    try {
+      setRefreshing(true);
+
+      const token = await getToken();
+      const lockedToken = await getStoredItem(VERIFICATION_LOCK_KEY);
+      const locked = lockedToken === token;
+      verificationLockedRef.current = locked;
+      setVerificationLocked(locked);
+
+      const currentSession = await getSession();
+      await loadAttendanceStatus();
+
+      if (currentSession?.is_open) {
+        await refreshPresence();
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Unable to refresh check-in status."
+      );
+    } finally {
+      if (mountedRef.current) {
+        setRefreshing(false);
+      }
     }
   }
 
@@ -751,6 +786,15 @@ export default function CheckInScreen() {
     !checkedIn &&
     !verificationLocked;
 
+  const refreshControl = (
+    <RefreshControl
+      refreshing={refreshing}
+      onRefresh={() => void refreshScreen()}
+      tintColor={Colors.primary}
+      colors={[Colors.primary]}
+    />
+  );
+
   const renderContent = () => {
     if (loading) {
       return (
@@ -769,39 +813,47 @@ export default function CheckInScreen() {
 
     if (presencePermissionStatus === "denied") {
       return (
-        <View style={styles.permissionCard}>
-          <View style={styles.largeSoftIcon}>
-            <Ionicons
-              name="location-outline"
-              size={40}
-              color={Colors.primary}
-            />
-          </View>
+        <ScrollView
+          contentContainerStyle={styles.centerContent}
+          refreshControl={refreshControl}
+        >
+          <View style={styles.permissionCard}>
+            <View style={styles.largeSoftIcon}>
+              <Ionicons
+                name="location-outline"
+                size={40}
+                color={Colors.primary}
+              />
+            </View>
 
-          <Text style={styles.permissionTitle}>
-            Location Access Required
-          </Text>
-
-          <Text style={styles.permissionText}>
-            Location access is required to verify that
-            you are inside the classroom geofence.
-          </Text>
-
-          <Pressable
-            style={styles.primaryButton}
-            onPress={() => void refreshPresence()}
-          >
-            <Text style={styles.primaryButtonText}>
-              Try Again
+            <Text style={styles.permissionTitle}>
+              Location Access Required
             </Text>
-          </Pressable>
-        </View>
+
+            <Text style={styles.permissionText}>
+              Location access is required to verify that
+              you are inside the classroom geofence.
+            </Text>
+
+            <Pressable
+              style={styles.primaryButton}
+              onPress={() => void refreshPresence()}
+            >
+              <Text style={styles.primaryButtonText}>
+                Try Again
+              </Text>
+            </Pressable>
+          </View>
+        </ScrollView>
       );
     }
 
     if (!session || !location) {
       return (
-        <View style={styles.centerContent}>
+        <ScrollView
+          contentContainerStyle={styles.centerContent}
+          refreshControl={refreshControl}
+        >
           <ActivityIndicator
             size="large"
             color={Colors.primary}
@@ -810,7 +862,7 @@ export default function CheckInScreen() {
           <Text style={styles.statusText}>
             {status}
           </Text>
-        </View>
+        </ScrollView>
       );
     }
 
@@ -821,6 +873,7 @@ export default function CheckInScreen() {
         <ScrollView
           contentContainerStyle={styles.successContent}
           showsVerticalScrollIndicator={false}
+          refreshControl={refreshControl}
         >
           <View
             style={[
@@ -1085,6 +1138,7 @@ export default function CheckInScreen() {
           styles.preCheckInContent
         }
         showsVerticalScrollIndicator={false}
+        refreshControl={refreshControl}
         onContentSizeChange={() => {
           if (
             pendingCameraScroll.current &&
