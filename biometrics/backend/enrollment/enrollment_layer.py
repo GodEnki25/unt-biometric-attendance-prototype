@@ -366,17 +366,8 @@ class EnrollmentManager:
                 "Unable to extract facial embedding."
             )
 
-        eye_embedding = extract_periocular_embedding(
-            frame,
-            face
-        )
-
-        if eye_embedding is None:
-            return progress(
-                "periocular_failed",
-                "Keep both eyes visible and face the camera."
-            )
-
+        # Reject near-identical captures before doing the extra
+        # periocular crop, image enhancement and HOG extraction.
         if session:
 
             previous_faces = np.asarray(
@@ -395,6 +386,18 @@ class EnrollmentManager:
                     "duplicate_frame",
                     "Turn your head slightly."
                 )
+
+        # Compute the eye descriptor only for an accepted face sample.
+        eye_embedding = extract_periocular_embedding(
+            frame,
+            face
+        )
+
+        if eye_embedding is None:
+            return progress(
+                "periocular_failed",
+                "Keep both eyes visible and face the camera."
+            )
 
         session.append(
             (face_embedding, eye_embedding)

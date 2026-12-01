@@ -1,4 +1,5 @@
 
+import os
 import numpy as np
 from time import monotonic
 
@@ -13,8 +14,13 @@ EMBEDDING_DIM = 512
 MIN_NORM = 1e-8
 FACE_THRESHOLD = 0.60
 REQUIRED_MATCHES = 3
-PREPARE_SECONDS = 7.0
+PREPARE_SECONDS = 2.0
 MAX_VERIFICATION_SECONDS = 90.0
+# Optional local profiling. Enable with GEOFACE_VERIFY_TIMING=1.
+PROFILE_VERIFICATION = os.getenv("GEOFACE_VERIFY_TIMING", "0") == "1"
+# Periocular scores are currently diagnostic only, not an authentication factor.
+# Keep the expensive extraction off until a validated masked-face path is built.
+PROFILE_PERIOCULAR = os.getenv("GEOFACE_PERIOCULAR_DIAGNOSTICS", "0") == "1"
 
 
 class Verifier:
@@ -209,7 +215,13 @@ class Verifier:
                 "status": "no_face_detected"
             }
 
+        detection_started = monotonic() if PROFILE_VERIFICATION else None
         faces = detect_faces(frame)
+        if detection_started is not None:
+            print(
+                f"[VERIFY TIMING] detect_faces={1000 * (monotonic() - detection_started):.1f}ms",
+                flush=True,
+            )
 
         if len(faces) != 1:
             if self.phase in (
@@ -263,10 +275,22 @@ class Verifier:
                 "required": self.required_matches
             }
 
-        eye_score = self.periocular_similarity(
-            frame,
-            face
-        )
+        # This value is not used to make the identity decision in the current
+        # verifier. Avoid computing it on every frame by default. The optional
+        # diagnostic path is limited to successful matching phases.
+        eye_score = None
+        if (
+            PROFILE_PERIOCULAR
+            and self.phase in ("face_matching", "final_confirmation")
+            and face_score >= self.threshold
+        ):
+            eye_started = monotonic() if PROFILE_VERIFICATION else None
+            eye_score = self.periocular_similarity(frame, face)
+            if eye_started is not None:
+                print(
+                    f"[VERIFY TIMING] periocular={1000 * (monotonic() - eye_started):.1f}ms",
+                    flush=True,
+                )
 
         scores = {
             "confidence": face_score,
@@ -315,7 +339,7 @@ class Verifier:
 
             print(
                 "[VERIFY] Face matched. "
-                "Starting 7-second liveness countdown.",
+                f"Starting {PREPARE_SECONDS:g}-second liveness countdown.",
                 flush=True
             )
 

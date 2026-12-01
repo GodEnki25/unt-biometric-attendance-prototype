@@ -56,6 +56,10 @@ type AttendanceResult = {
   detail?: unknown;
 };
 
+// Keep a conservative JPEG quality for recognition while reducing upload size.
+// Benchmark accuracy before lowering this further.
+const CAMERA_JPEG_QUALITY = 0.50;
+const COUNTDOWN_WAKE_BUFFER_MS = 100;
 const MAX_SCAN_MS = 55000;
 const MAX_FRAMES = 120;
 const MAX_VERIFICATION_ATTEMPTS = 3;
@@ -310,9 +314,9 @@ export default function CheckInScreen() {
     setFaceDetected(false);
   }
 
-  async function cancelVerification() {
+  async function cancelVerification(existingToken?: string) {
     try {
-      const token = await getToken();
+      const token = existingToken ?? (await getToken());
 
       await expoFetch(`${API_BASE}/verify/cancel`, {
         method: "POST",
@@ -375,9 +379,9 @@ export default function CheckInScreen() {
   }
 
   async function sendVerificationFrame(
-    photoUri: string
+    photoUri: string,
+    token: string
   ): Promise<VerificationResult> {
-    const token = await getToken();
     const form = new FormData();
 
     form.append("file", new File(photoUri));
@@ -411,12 +415,10 @@ export default function CheckInScreen() {
     return data;
   }
 
-  async function submitAttendance(photoUri: string) {
+  async function submitAttendance(photoUri: string, token: string) {
     if (!location || !inside || !session?.is_open) {
       throw new Error("Student is not inside an active geofence.");
     }
-
-    const token = await getToken();
     const form = new FormData();
 
     form.append("latitude", String(location.lat));
@@ -577,6 +579,10 @@ export default function CheckInScreen() {
     setStatus("Scanning your face...");
 
     try {
+      // Read the auth token once per scan rather than accessing secure
+      // storage for each camera frame and attendance submission.
+      const token = await getToken();
+
       for (
         let verificationAttempt = 1;
         verificationAttempt <= MAX_VERIFICATION_ATTEMPTS;
@@ -586,7 +592,8 @@ export default function CheckInScreen() {
           break;
         }
 
-        await cancelVerification();
+        // Reset the server verification session before every attempt.
+        await cancelVerification(token);
         resetVisualVerification();
         setPhase("face");
         setStatus(
@@ -612,7 +619,7 @@ export default function CheckInScreen() {
             try {
               const image =
                 await cameraRef.current.takePictureAsync({
-                  quality: 0.55,
+                  quality: CAMERA_JPEG_QUALITY,
                   skipProcessing: false,
                   shutterSound: false,
                 });
@@ -628,7 +635,7 @@ export default function CheckInScreen() {
               }
 
               const response =
-                await sendVerificationFrame(photoUri);
+                await sendVerificationFrame(photoUri, token);
 
               if (scanStopped.current) {
                 break;
@@ -637,13 +644,33 @@ export default function CheckInScreen() {
               const outcome =
                 processVerificationResult(response);
 
+              // The backend uses elapsed wall-clock time for this phase.
+              // During preparation, don't repeatedly capture/upload frames:
+              // the frontend countdown keeps updating independently.
+              if (
+                response.status === "liveness_countdown" &&
+                (response.seconds_remaining ?? 0) > 0
+              ) {
+                const delayMs = Math.max(
+                  0,
+                  Math.ceil((response.seconds_remaining ?? 0) * 1000) +
+                    COUNTDOWN_WAKE_BUFFER_MS
+                );
+                // Remove the transmitted temporary photo before waiting.
+                deletePhoto(photoUri);
+                photoUri = undefined;
+                await new Promise<void>((resolve) =>
+                  setTimeout(resolve, delayMs)
+                );
+              }
+
               if (outcome === "verified") {
                 biometricVerified = true;
                 setStatus(
                   "Verification complete. Recording attendance..."
                 );
 
-                await submitAttendance(photoUri);
+                await submitAttendance(photoUri, token);
 
                 attendanceCompleted = true;
                 break;
@@ -681,8 +708,6 @@ export default function CheckInScreen() {
             verificationAttempt ===
             MAX_VERIFICATION_ATTEMPTS
           ) {
-            const token = await getToken();
-
             await setStoredItem(
               VERIFICATION_LOCK_KEY,
               token
