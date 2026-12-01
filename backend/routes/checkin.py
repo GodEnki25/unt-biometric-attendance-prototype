@@ -5,7 +5,7 @@ from fastapi import APIRouter, UploadFile, File, Form, Depends
 
 from backend.database.db import get_db_connection
 from backend.services.tile38_service import check_geofence
-from backend.routes.geofence import ACTIVE_SESSION
+from backend.routes.geofence import (ACTIVE_SESSION, expire_session_if_needed,)
 from backend.services.token_service import get_current_user, require_instructor
 from biometrics.backend.api import consume_verification
 
@@ -189,6 +189,7 @@ async def checkin(
     current_user=Depends(get_current_user),
 ):
     user_id = current_user["user_id"]
+    expire_session_if_needed()
 
     conn = get_db_connection()
     cursor = conn.cursor()
@@ -1130,6 +1131,8 @@ def get_checkin_status(
         get_current_user
     ),
 ):
+    expire_session_if_needed()
+    
     user_id = current_user[
         "user_id"
     ]

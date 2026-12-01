@@ -7,7 +7,6 @@
     "icon": "./assets/images/icon.png",
     "scheme": "reactdemo",
     "userInterfaceStyle": "automatic",
-    //"newArchEnabled": true,
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.shayank.reactDemo"
@@ -19,9 +18,7 @@
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
-      //"edgeToEdgeEnabled": true,
       "predictiveBackGestureEnabled": false,
-
       "package": "com.shayank.reactDemo"
     },
     "web": {
@@ -53,10 +50,15 @@
       "reactCompiler": true
     },
     "extra": {
-      "router": {},
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
       "eas": {
-        "projectId": "228ac050-ad73-408b-a96a-3cc9bd1f5ef6"
+        "projectId": "684d42aa-890a-4470-9666-2d89180d1bd9"
       }
-    }
+    },
+    "owner": "andres228"
   }
 }
