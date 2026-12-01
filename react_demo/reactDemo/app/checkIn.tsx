@@ -670,6 +670,11 @@ export default function CheckInScreen() {
                   "Verification complete. Recording attendance..."
                 );
 
+                if (!photoUri) {
+                  throw new Error(
+                    "Unable to submit attendance without a captured photo."
+                  );
+                }
                 await submitAttendance(photoUri, token);
 
                 attendanceCompleted = true;
