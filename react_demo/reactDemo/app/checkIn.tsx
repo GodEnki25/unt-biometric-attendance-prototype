@@ -60,7 +60,7 @@ type AttendanceResult = {
 // Benchmark accuracy before lowering this further.
 const CAMERA_JPEG_QUALITY = 0.50;
 const COUNTDOWN_WAKE_BUFFER_MS = 100;
-const MAX_SCAN_MS = 55000;
+const MAX_SCAN_MS = 80000; // Allow liveness and slow Wi-Fi without premature retries.
 const MAX_FRAMES = 120;
 const MAX_VERIFICATION_ATTEMPTS = 3;
 const VERIFICATION_LOCK_KEY = "geoface_verification_locked_token";
@@ -671,9 +671,7 @@ export default function CheckInScreen() {
                 );
 
                 if (!photoUri) {
-                  throw new Error(
-                    "Unable to submit attendance without a captured photo."
-                  );
+                  throw new Error("Verification photo is unavailable.");
                 }
                 await submitAttendance(photoUri, token);
 
@@ -696,8 +694,14 @@ export default function CheckInScreen() {
           const reason =
             err?.message || "Verification failed.";
 
+          // Infrastructure failures must not consume biometric attempts.
+          // Surface them so the underlying MediaPipe issue can be fixed.
+          const systemFailure =
+            reason.includes("liveness_initialization_failed") ||
+            reason.includes("liveness_processing_failed");
           const retryableBiometricFailure =
             !biometricVerified &&
+            !systemFailure &&
             (reason.startsWith("Liveness failed:") ||
               reason ===
                 "Verification timed out. Please try again.");

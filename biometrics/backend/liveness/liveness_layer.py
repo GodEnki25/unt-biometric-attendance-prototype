@@ -6,37 +6,66 @@ from time import monotonic
 import cv2
 import mediapipe as mp
 
-# Mask-compatible challenges.
-# Both are required, but their order is randomized.
-CHALLENGES = ("blink", "turn_head")
+# ==========================================
+# CONFIGURATION
+# ==========================================
 
-# Must remain below the 7-second challenge timeout
-# currently enforced by verification_layer.py.
-CHALLENGE_SECONDS = 6.0
+CHALLENGES = (
+    "blink",
+    "open_mouth",
+    "turn_head",
+    "smile",
+)
+
 NUMBER_OF_CHALLENGES = 2
+
+# Maximum time allowed for each challenge.
+# Must remain below the verification layer's
+# existing 7-second challenge timeout.
+CHALLENGE_SECONDS = 6.0
+
+# Resize large images before MediaPipe inference.
+# This reduces the amount of image data processed.
+MAX_FRAME_DIMENSION = 480
 
 MIN_DISTANCE = 1e-6
 
+# Eye landmarks
 LEFT_EYE = (33, 160, 158, 133, 153, 144)
 RIGHT_EYE = (362, 385, 387, 263, 373, 380)
 
+# Mouth landmarks
+MOUTH_LEFT = 61
+MOUTH_RIGHT = 291
+UPPER_LIP = 13
+LOWER_LIP = 14
+
+# Head movement landmarks
 FACE_LEFT = 234
 FACE_RIGHT = 454
+NOSE_TIP = 1
 
-# Upper nasal bridge: generally more visible
-# with a lower-face covering than the nose tip.
-NOSE_BRIDGE = 168
+# ==========================================
+# HELPER FUNCTIONS
+# ==========================================
 
 def _distance(points, a, b):
     ax, ay = points[a]
     bx, by = points[b]
 
-    return hypot(ax - bx, ay - by)
+    return hypot(
+        ax - bx,
+        ay - by
+    )
 
 def _eye_ratio(points, indices):
     p1, p2, p3, p4, p5, p6 = indices
 
-    width = _distance(points, p1, p4)
+    width = _distance(
+        points,
+        p1,
+        p4
+    )
 
     if width < MIN_DISTANCE:
         return None
@@ -48,45 +77,147 @@ def _eye_ratio(points, indices):
 
     return vertical / (2.0 * width)
 
+def _resize_frame(frame):
+    height, width = frame.shape[:2]
+
+    largest_dimension = max(
+        height,
+        width
+    )
+
+    if largest_dimension <= MAX_FRAME_DIMENSION:
+        return frame
+
+    scale = (
+        MAX_FRAME_DIMENSION
+        / largest_dimension
+    )
+
+    new_width = max(
+        1,
+        int(width * scale)
+    )
+
+    new_height = max(
+        1,
+        int(height * scale)
+    )
+
+    return cv2.resize(
+        frame,
+        (new_width, new_height),
+        interpolation=cv2.INTER_AREA
+    )
+
+# ==========================================
+# LIVENESS SESSION
+# ==========================================
+
 class LivenessSession:
 
     def __init__(self):
+
         if (
             not hasattr(mp, "solutions")
-            or not hasattr(mp.solutions, "face_mesh")
+            or not hasattr(
+                mp.solutions,
+                "face_mesh"
+            )
         ):
             raise RuntimeError(
                 "Compatible MediaPipe Face Mesh "
                 "installation required."
             )
 
-        # Initialize Face Mesh once per liveness session.
+        # One FaceMesh instance per liveness session.
         self.mesh = mp.solutions.face_mesh.FaceMesh(
             static_image_mode=False,
             max_num_faces=1,
             refine_landmarks=False,
             min_detection_confidence=0.5,
-            min_tracking_confidence=0.5,
+            min_tracking_confidence=0.5
         )
 
+        # Randomly select two different challenges.
         self.actions = random.SystemRandom().sample(
             CHALLENGES,
-            NUMBER_OF_CHALLENGES,
+            NUMBER_OF_CHALLENGES
         )
 
         self.index = 0
+
         self.step_started = monotonic()
 
         self.baseline = None
         self.closed_seen = False
+
         self.finished = False
 
+        print(
+            "[LIVENESS] Challenges initialized: "
+            + ", ".join(self.actions),
+            flush=True
+        )
+
+    # ======================================
+    # CLEANUP
+    # ======================================
+
     def close(self):
+
         if self.mesh is not None:
             self.mesh.close()
             self.mesh = None
 
+    # ======================================
+    # CURRENT CHALLENGE
+    # ======================================
+
+    def _current_action(self):
+        return self.actions[self.index]
+
+    # ======================================
+    # REQUIRED LANDMARKS
+    # ======================================
+
+    def _required_landmarks(self, action):
+
+        if action == "blink":
+            return set(
+                LEFT_EYE + RIGHT_EYE
+            )
+
+        if action == "open_mouth":
+            return {
+                MOUTH_LEFT,
+                MOUTH_RIGHT,
+                UPPER_LIP,
+                LOWER_LIP
+            }
+
+        if action == "turn_head":
+            return {
+                FACE_LEFT,
+                FACE_RIGHT,
+                NOSE_TIP
+            }
+
+        if action == "smile":
+            return {
+                FACE_LEFT,
+                FACE_RIGHT,
+                MOUTH_LEFT,
+                MOUTH_RIGHT
+            }
+
+        return set()
+
+    # ======================================
+    # MEASURE FACIAL ACTION
+    # ======================================
+
     def _measure(self, frame):
+
         if (
             self.mesh is None
             or frame is None
@@ -94,10 +225,13 @@ class LivenessSession:
         ):
             return None
 
-        # Convert camera frame to RGB for MediaPipe.
+        # Reduce camera image resolution before
+        # running MediaPipe inference.
+        frame = _resize_frame(frame)
+
         rgb = cv2.cvtColor(
             frame,
-            cv2.COLOR_BGR2RGB,
+            cv2.COLOR_BGR2RGB
         )
 
         rgb.flags.writeable = False
@@ -110,43 +244,42 @@ class LivenessSession:
         ):
             return None
 
+        landmarks = (
+            result.multi_face_landmarks[0].landmark
+        )
+
         height, width = frame.shape[:2]
-        landmarks = result.multi_face_landmarks[0].landmark
 
-        action = self.actions[self.index]
+        action = self._current_action()
 
-        if action == "blink":
-            needed = set(LEFT_EYE + RIGHT_EYE)
+        required = self._required_landmarks(
+            action
+        )
 
-        elif action == "turn_head":
-            needed = {
-                FACE_LEFT,
-                FACE_RIGHT,
-                NOSE_BRIDGE,
-            }
-
-        else:
-            return None
-
-        # Calculate pixel coordinates only for the
-        # landmarks required by the current challenge.
+        # Only convert the coordinates needed
+        # by the currently selected challenge.
         points = {
-            i: (
-                landmarks[i].x * width,
-                landmarks[i].y * height,
+            index: (
+                landmarks[index].x * width,
+                landmarks[index].y * height
             )
-            for i in needed
+            for index in required
         }
 
+        # ==================================
+        # BLINK
+        # ==================================
+
         if action == "blink":
+
             left_eye = _eye_ratio(
                 points,
-                LEFT_EYE,
+                LEFT_EYE
             )
 
             right_eye = _eye_ratio(
                 points,
-                RIGHT_EYE,
+                RIGHT_EYE
             )
 
             if (
@@ -158,108 +291,231 @@ class LivenessSession:
             return {
                 "eyes": (
                     left_eye + right_eye
-                ) / 2.0,
+                ) / 2.0
             }
 
-        face_width = _distance(
-            points,
-            FACE_LEFT,
-            FACE_RIGHT,
-        )
+        # ==================================
+        # OPEN MOUTH
+        # ==================================
 
-        if face_width < MIN_DISTANCE:
-            return None
+        if action == "open_mouth":
 
-        left_to_bridge = _distance(
-            points,
-            FACE_LEFT,
-            NOSE_BRIDGE,
-        )
-
-        bridge_to_right = _distance(
-            points,
-            NOSE_BRIDGE,
-            FACE_RIGHT,
-        )
-
-        yaw = (
-            left_to_bridge - bridge_to_right
-        ) / face_width
-
-        return {
-            "yaw": yaw,
-        }
-
-    def _pending_result(self, remaining=None):
-        if remaining is None:
-            remaining = max(
-                0.0,
-                CHALLENGE_SECONDS
-                - (monotonic() - self.step_started),
+            mouth_width = _distance(
+                points,
+                MOUTH_LEFT,
+                MOUTH_RIGHT
             )
+
+            if mouth_width < MIN_DISTANCE:
+                return None
+
+            mouth_open = _distance(
+                points,
+                UPPER_LIP,
+                LOWER_LIP
+            )
+
+            return {
+                "mouth_open": (
+                    mouth_open / mouth_width
+                )
+            }
+
+        # ==================================
+        # TURN HEAD
+        # ==================================
+
+        if action == "turn_head":
+
+            face_width = _distance(
+                points,
+                FACE_LEFT,
+                FACE_RIGHT
+            )
+
+            if face_width < MIN_DISTANCE:
+                return None
+
+            left_to_nose = _distance(
+                points,
+                FACE_LEFT,
+                NOSE_TIP
+            )
+
+            nose_to_right = _distance(
+                points,
+                NOSE_TIP,
+                FACE_RIGHT
+            )
+
+            yaw = (
+                left_to_nose - nose_to_right
+            ) / face_width
+
+            return {
+                "yaw": yaw
+            }
+
+        # ==================================
+        # SMILE
+        # ==================================
+
+        if action == "smile":
+
+            face_width = _distance(
+                points,
+                FACE_LEFT,
+                FACE_RIGHT
+            )
+
+            if face_width < MIN_DISTANCE:
+                return None
+
+            mouth_width = _distance(
+                points,
+                MOUTH_LEFT,
+                MOUTH_RIGHT
+            )
+
+            return {
+                "smile": (
+                    mouth_width / face_width
+                )
+            }
+
+        return None
+
+    # ======================================
+    # PENDING RESPONSE
+    # ======================================
+
+    def _pending_result(self):
+
+        remaining = max(
+            0.0,
+            CHALLENGE_SECONDS - (
+                monotonic() - self.step_started
+            )
+        )
 
         return {
             "status": "liveness_pending",
-            "action": self.actions[self.index],
+            "action": self._current_action(),
             "step": self.index + 1,
             "total_steps": len(self.actions),
-            "seconds_remaining": remaining,
+            "seconds_remaining": remaining
         }
 
+    # ======================================
+    # MOVE TO NEXT CHALLENGE
+    # ======================================
+
+    def _complete_challenge(self):
+
+        completed_action = self._current_action()
+
+        print(
+            f"[LIVENESS] Completed: "
+            f"{completed_action}",
+            flush=True
+        )
+
+        self.index += 1
+
+        if self.index >= len(self.actions):
+
+            self.finished = True
+            self.close()
+
+            print(
+                "[LIVENESS] All challenges passed.",
+                flush=True
+            )
+
+            return {
+                "status": "liveness_passed",
+                "steps_completed": len(
+                    self.actions
+                )
+            }
+
+        # Reset action-specific measurements.
+        self.baseline = None
+        self.closed_seen = False
+        self.step_started = monotonic()
+
+        return self._pending_result()
+
+    # ======================================
+    # PROCESS FRAME
+    # ======================================
+
     def process(self, frame):
+
         if self.finished:
             return {
                 "status": "liveness_failed",
-                "reason": "session_finished",
+                "reason": "session_finished"
             }
 
-        now = monotonic()
-
-        remaining = (
-            CHALLENGE_SECONDS
-            - (now - self.step_started)
+        elapsed = (
+            monotonic() - self.step_started
         )
 
-        if remaining <= 0:
+        if elapsed >= CHALLENGE_SECONDS:
+
             self.finished = True
             self.close()
 
             return {
                 "status": "liveness_failed",
-                "reason": "challenge_timeout",
+                "reason": "challenge_timeout"
             }
 
-        result = self._pending_result(remaining)
+        response = self._pending_result()
 
+        # Analyze the frame only once.
         metrics = self._measure(frame)
 
         if metrics is None:
-            return result
+            return response
 
-        action = self.actions[self.index]
+        action = self._current_action()
+
+        # ==================================
+        # BASELINE CALIBRATION
+        # ==================================
 
         if self.baseline is None:
-            # Start the blink challenge with
-            # visibly open eyes.
+
+            # For a blink, establish a baseline
+            # while the eyes appear open.
             if (
                 action == "blink"
                 and metrics["eyes"] < 0.20
             ):
-                return result
+                return response
 
             self.baseline = metrics
-            return result
+
+            return response
 
         baseline = self.baseline
+
         completed = False
 
+        # ==================================
+        # BLINK DETECTION
+        # ==================================
+
         if action == "blink":
+
             current_eyes = metrics["eyes"]
             baseline_eyes = baseline["eyes"]
 
             closed_threshold = min(
                 0.18,
-                baseline_eyes * 0.72,
+                baseline_eyes * 0.72
             )
 
             if current_eyes < closed_threshold:
@@ -272,32 +528,51 @@ class LivenessSession:
             ):
                 completed = True
 
-        elif action == "turn_head":
-            yaw_change = abs(
-                metrics["yaw"] - baseline["yaw"]
+        # ==================================
+        # MOUTH OPEN DETECTION
+        # ==================================
+
+        elif action == "open_mouth":
+
+            completed = (
+                metrics["mouth_open"]
+                > max(
+                    0.28,
+                    baseline["mouth_open"] + 0.16
+                )
             )
 
-            completed = yaw_change > 0.16
+        # ==================================
+        # HEAD TURN DETECTION
+        # ==================================
+
+        elif action == "turn_head":
+
+            yaw_difference = abs(
+                metrics["yaw"]
+                - baseline["yaw"]
+            )
+
+            completed = (
+                yaw_difference > 0.16
+            )
+
+        # ==================================
+        # SMILE DETECTION
+        # ==================================
+
+        elif action == "smile":
+
+            completed = (
+                metrics["smile"]
+                > baseline["smile"] * 1.12
+            )
+
+        # ==================================
+        # RESULT
+        # ==================================
 
         if not completed:
-            return result
+            return response
 
-        self.index += 1
-
-        if self.index >= len(self.actions):
-            self.finished = True
-            self.close()
-
-            return {
-                "status": "liveness_passed",
-                "steps_completed": len(self.actions),
-            }
-
-        # Reset state for the next challenge.
-        self.baseline = None
-        self.closed_seen = False
-        self.step_started = monotonic()
-
-        return self._pending_result(
-            CHALLENGE_SECONDS
-        )
+        return self._complete_challenge()
