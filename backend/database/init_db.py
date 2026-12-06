@@ -95,6 +95,12 @@ def init_db():
             ADD COLUMN room TEXT
         """)
 
+    if "scheduled_end_at" not in session_columns:
+        cursor.execute("""
+            ALTER TABLE attendance_sessions
+            ADD COLUMN scheduled_end_at TEXT
+        """)
+
     cursor.execute("""
     CREATE TABLE IF NOT EXISTS attendance_records (
         attendance_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -176,6 +182,13 @@ def init_db():
     course_columns = {
         row[1] for row in cursor.fetchall()
     }
+
+    if "default_session_duration_minutes" not in course_columns:
+            cursor.execute("""
+                ALTER TABLE courses
+                ADD COLUMN default_session_duration_minutes
+                INTEGER NOT NULL DEFAULT 75
+            """)
 
     if "is_active" not in course_columns:
         cursor.execute("""
