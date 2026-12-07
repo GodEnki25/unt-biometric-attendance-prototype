@@ -17,3 +17,5 @@ argon2-cffi
 PyJWT
 pydantic[email]
 python-dotenv
+cryptography>=45
+pyotp==2.9.0

@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from math import radians, sin, cos, sqrt, atan2
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from backend.database.db import get_db_connection
@@ -95,6 +95,118 @@ def get_confirmed_presence_state(attendance_id: int):
     finally:
         conn.close()
 
+def expire_session_if_needed():
+    """
+    Automatically close the active attendance session when its 
+    scheduled end time has passed.
+    
+    Returns True when a session was expired by this 
+    Returns False when there is no active sesion or 
+    has not yet reached its scheduled end.
+    """
+
+    if(
+        not ACTIVE_SESSION["is_open"]
+        or ACTIVE_SESSION["id"] is None
+    ):
+        return False
+
+    session_id = int(ACTIVE_SESSION["id"])
+
+    conn = get_db_connection()
+    cursor = conn.cursor()
+
+    try:
+        cursor.execute(
+            """
+            SELECT
+                session_id,
+                scheduled_end_at,
+                end_time
+            FROM attendance_sessions
+            WHERE session_id = ?
+            LIMIT 1
+            """,
+            (session_id,),
+        )
+
+        session = cursor.fetchone()
+
+        if not session:
+            return False
+
+        #Already closed in SQLite.
+        if session["end_time"]:
+            ACTIVE_SESSION["is_open"] = False
+            return False
+
+        scheduled_end_at = session["scheduled_end_at"]
+
+        #Legacy sessions may not have a scheduled end.
+        if not scheduled_end_at:
+            return False
+
+        scheduled_end = datetime.strptime(
+            scheduled_end_at,
+            "%Y-%m-%d %H:%M:%S",
+        )
+
+        now = datetime.now(
+            CENTRAL_TZ
+        ).replace(tzinfo=None)
+
+        if now < scheduled_end:
+            return False
+
+        #Use the ACTUAL scheduled end time rather than "now".
+        #If the next request arrives 20 minutes later, we still
+        # want the session recorded as ending when it was supposed to.
+        cursor.execute(
+            """
+            UPDATE attendance_sessions
+            SET end_time = ?
+            WHERE session_id = ?
+                AND end_time IS NULL
+            """,
+            (
+                scheduled_end.strftime(
+                    "%H:%M:%S"
+                ),
+                session_id,
+            ),
+        )
+
+        conn.commit()
+
+    except Exception:
+        conn.rollback()
+        raise
+
+    finally:
+        conn.close()
+
+    # Clear temporary student presence state.
+    tracker_keys_to_remove = [
+        key for key in PRESENCE_TRACKER.keys()
+        if key[0] == session_id
+    ]
+
+    for key in tracker_keys_to_remove:
+        del PRESENCE_TRACKER[key]
+
+    # Remove the expired geofence from Tile38
+    delete_geofence(
+        session_id=str(session_id)
+    )
+
+    #Clear the in-memory active session.
+    ACTIVE_SESSION["id"] = None
+    ACTIVE_SESSION["center_lat"] = 0.0
+    ACTIVE_SESSION["center_lon"] = 0.0
+    ACTIVE_SESSION["radius_m"] = 15
+    ACTIVE_SESSION["is_open"] = False
+
+    return True
 
 # =========================
 # RESTORE ACTIVE SESSION
@@ -105,11 +217,24 @@ def restore_active_session():
     Restore an unfinished attendance session from SQLite
     after the backend restarts.
 
-    Only a session from today's Central date with complete
-    geofence information can be restored.
+    A session is restored only when:
+    - it belongs to today's Central date,
+    - it has complete geofence information,
+    - it has not already ended,
+    - and its scheduled end time has not passed.
+
+    If the scheduled end has already passed while the backend
+    was offline, the session is closed at its scheduled end
+    instead of being restored.
     """
 
-    today = datetime.now(CENTRAL_TZ).strftime("%Y-%m-%d")
+    now = datetime.now(
+        CENTRAL_TZ
+    ).replace(tzinfo=None)
+
+    today = now.strftime(
+        "%Y-%m-%d"
+    )
 
     conn = get_db_connection()
     cursor = conn.cursor()
@@ -119,16 +244,24 @@ def restore_active_session():
             """
             SELECT
                 session_id,
+                session_date,
+                start_time,
+                end_time,
+                scheduled_end_at,
                 geofence_lat,
                 geofence_lng,
                 geofence_radius
+
             FROM attendance_sessions
+
             WHERE end_time IS NULL
               AND session_date = ?
               AND geofence_lat IS NOT NULL
               AND geofence_lng IS NOT NULL
               AND geofence_radius IS NOT NULL
+
             ORDER BY session_id DESC
+
             LIMIT 1
             """,
             (today,),
@@ -146,14 +279,82 @@ def restore_active_session():
 
             return False
 
-        session_id = str(session["session_id"])
+        session_id = int(
+            session["session_id"]
+        )
+
+        scheduled_end_at = (
+            session["scheduled_end_at"]
+        )
+
+        # -----------------------------------------------------
+        # SESSION EXPIRED WHILE BACKEND WAS OFFLINE
+        # -----------------------------------------------------
+
+        if scheduled_end_at:
+            scheduled_end = datetime.strptime(
+                scheduled_end_at,
+                "%Y-%m-%d %H:%M:%S",
+            )
+
+            if now >= scheduled_end:
+                cursor.execute(
+                    """
+                    UPDATE attendance_sessions
+
+                    SET end_time = ?
+
+                    WHERE session_id = ?
+                      AND end_time IS NULL
+                    """,
+                    (
+                        scheduled_end.strftime(
+                            "%H:%M:%S"
+                        ),
+                        session_id,
+                    ),
+                )
+
+                conn.commit()
+
+                # Remove any stale Tile38 geofence that may
+                # still exist from before the backend restart.
+                try:
+                    delete_geofence(
+                        session_id=str(
+                            session_id
+                        )
+                    )
+                except Exception:
+                    # SQLite is the source of truth for whether
+                    # this session is closed. A Tile38 cleanup
+                    # failure should not resurrect the session.
+                    pass
+
+                ACTIVE_SESSION["id"] = None
+                ACTIVE_SESSION["center_lat"] = 0.0
+                ACTIVE_SESSION["center_lon"] = 0.0
+                ACTIVE_SESSION["radius_m"] = 15
+                ACTIVE_SESSION["is_open"] = False
+
+                return False
+
+        # -----------------------------------------------------
+        # SESSION IS STILL VALID
+        # -----------------------------------------------------
+
+        session_id_str = str(
+            session_id
+        )
 
         # Re-create the Tile38 geofence.
-        # This also helps if Tile38 restarted.
+        # This also handles a Tile38 restart.
         geofence_saved = save_geofence(
-            session_id=session_id,
-            center_lat=session["geofence_lat"],
-            center_lon=session["geofence_lng"],
+            session_id=session_id_str,
+            center_lat=
+                session["geofence_lat"],
+            center_lon=
+                session["geofence_lng"],
         )
 
         if not geofence_saved:
@@ -166,17 +367,32 @@ def restore_active_session():
             return False
 
         # Restore the same session into memory.
-        ACTIVE_SESSION["id"] = session_id
-        ACTIVE_SESSION["center_lat"] = session["geofence_lat"]
-        ACTIVE_SESSION["center_lon"] = session["geofence_lng"]
-        ACTIVE_SESSION["radius_m"] = session["geofence_radius"]
+        ACTIVE_SESSION["id"] = (
+            session_id_str
+        )
+
+        ACTIVE_SESSION["center_lat"] = (
+            session["geofence_lat"]
+        )
+
+        ACTIVE_SESSION["center_lon"] = (
+            session["geofence_lng"]
+        )
+
+        ACTIVE_SESSION["radius_m"] = (
+            session["geofence_radius"]
+        )
+
         ACTIVE_SESSION["is_open"] = True
 
         return True
 
+    except Exception:
+        conn.rollback()
+        raise
+
     finally:
         conn.close()
-
 
 # =========================
 # REQUEST MODELS
@@ -184,6 +400,8 @@ def restore_active_session():
 
 class StartGeofenceSessionRequest(BaseModel):
     course_id: int
+    room: str | None = None
+
     center_lat: float
     center_lon: float
 
@@ -212,6 +430,8 @@ def get_active_geofence_session(
     course_id: int | None = None,
     current_user=Depends(get_current_user),
 ):
+    expire_session_if_needed()
+    
     if ACTIVE_SESSION["id"] is None:
         return ACTIVE_SESSION
 
@@ -236,6 +456,8 @@ def get_active_geofence_session(
 
         if not session:
             return ACTIVE_SESSION
+
+        expire_session_if_needed()
 
         if (
             course_id is not None
@@ -269,39 +491,104 @@ def start_geofence_session(
     payload: StartGeofenceSessionRequest,
     current_user=Depends(require_instructor),
 ):
+
+    expire_session_if_needed()
+    
     if ACTIVE_SESSION["is_open"]:
         raise HTTPException(
             status_code=409,
             detail="A session is already active",
         )
 
-    # Store attendance session times in Central Time.
-    now = datetime.now(CENTRAL_TZ)
-
     conn = get_db_connection()
     cursor = conn.cursor()
 
     try:
-        # Create the attendance session first so SQLite
-        # generates the real session ID.
+        instructor_id = current_user["user_id"]
+
+        # ---------------------------------------------------------
+        # VERIFY THIS INSTRUCTOR IS ASSIGNED TO THIS COURSE
+        # ---------------------------------------------------------
+        cursor.execute(
+            """
+            SELECT course_id, default_session_duration_minutes
+            FROM courses
+            WHERE course_id = ?
+              AND instructor_id = ?
+              AND is_active = 1
+            LIMIT 1
+            """,
+            (
+                payload.course_id,
+                instructor_id,
+            ),
+        )
+
+        course = cursor.fetchone()
+
+        if not course:
+            raise HTTPException(
+                status_code=403,
+                detail="You are not assigned to this course.",
+            )
+
+        #----------------------------------------------------------
+        # CALCULATE SESSION START AND SCHEDULE END
+        #----------------------------------------------------------
+        now = datetime.now(CENTRAL_TZ)
+
+        duration_minutes = (
+            course["default_session_duration_minutes"]
+            or 75
+        )
+
+        # Minimum normal session length: 15 minutes.
+        # Absolute safety celing: 8 hours.
+        duration_minutes = max(
+            15,
+            min(
+                int(duration_minutes),
+                480,
+            ),
+        )
+
+        scheduled_end = (
+            now
+            + timedelta(
+                minutes=duration_minutes
+            )
+        )
+
+        scheduled_end_at = scheduled_end.strftime(
+            "%Y-%m-%d %H:%M:%S"
+
+        )
+
+        # ---------------------------------------------------------
+        # CREATE ATTENDANCE SESSION
+        # ---------------------------------------------------------
         cursor.execute(
             """
             INSERT INTO attendance_sessions (
                 course_id,
+                room,
                 session_date,
                 start_time,
                 end_time,
+                scheduled_end_at,
                 geofence_lat,
                 geofence_lng,
                 geofence_radius
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 payload.course_id,
+                payload.room,
                 now.strftime("%Y-%m-%d"),
                 now.strftime("%H:%M:%S"),
                 None,
+                scheduled_end_at,
                 payload.center_lat,
                 payload.center_lon,
                 payload.radius_m,
@@ -310,7 +597,34 @@ def start_geofence_session(
 
         session_id = cursor.lastrowid
 
-        # Use the same session ID in Tile38.
+        # ---------------------------------------------------------
+        # FREEZE THE COURSE ROSTER FOR THIS SESSION
+        # ---------------------------------------------------------
+        cursor.execute(
+            """
+            INSERT INTO session_roster (
+                session_id,
+                student_id
+            )
+            SELECT
+                ?,
+                ce.student_id
+            FROM course_enrollments ce
+            JOIN users u
+                ON u.user_id = ce.student_id
+            WHERE ce.course_id = ?
+              AND u.role = 'student'
+              AND u.is_active = 1
+            """,
+            (
+                session_id,
+                payload.course_id,
+            ),
+        )
+
+        # ---------------------------------------------------------
+        # CREATE TILE38 GEOFENCE
+        # ---------------------------------------------------------
         geofence_saved = save_geofence(
             session_id=str(session_id),
             center_lat=payload.center_lat,
@@ -322,9 +636,12 @@ def start_geofence_session(
                 "Tile38 did not confirm geofence creation"
             )
 
-        # Only save the SQLite session permanently if
-        # Tile38 was also successfully configured.
+        # Only save SQLite changes if everything above succeeded.
         conn.commit()
+
+    except HTTPException:
+        conn.rollback()
+        raise
 
     except Exception as e:
         conn.rollback()
@@ -337,8 +654,9 @@ def start_geofence_session(
     finally:
         conn.close()
 
-    # Only mark the session active after both SQLite
-    # and Tile38 succeeded.
+    # -------------------------------------------------------------
+    # MARK SESSION ACTIVE IN MEMORY
+    # -------------------------------------------------------------
     ACTIVE_SESSION["id"] = str(session_id)
     ACTIVE_SESSION["center_lat"] = payload.center_lat
     ACTIVE_SESSION["center_lon"] = payload.center_lon
@@ -348,8 +666,11 @@ def start_geofence_session(
     return {
         "message": "Geofence session started",
         "session": ACTIVE_SESSION,
+        "scheduled_end_at": scheduled_end_at,
+        "duration_minutes": duration_minutes,
         "engine": "tile38",
     }
+
 
 # =========================
 # UPDATE ACTIVE SESSION
@@ -518,6 +839,8 @@ def check_student_location(
     payload: GeofenceCheckRequest,
     current_user=Depends(get_current_user),
 ):
+    expire_session_if_needed()
+    
     if not ACTIVE_SESSION["is_open"]:
         return {
             "inside": False,

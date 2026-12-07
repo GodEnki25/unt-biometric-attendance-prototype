@@ -10,6 +10,7 @@ import {
     useWindowDimensions
 } from "react-native";
 
+import BiometricManagement from "../components/BiometricManagement";
 import { useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import React, {
@@ -1145,6 +1146,8 @@ export default function AdminDashboardScreen() {
                     {/* =================================================
                         FOOTER
                     ================================================== */}
+
+                    <BiometricManagement />
 
                     <View style={styles.footer}>
                         <Text style={styles.footerText}>
