@@ -1,11 +1,11 @@
 # GeoFace (Attendance Verification Software using Facial Recognition and Geofencing) – User Manual
-**Version:** 1.2
+**Version:** 1.3
 **Team Name:** Team 3 JetSet
-**Date:** 12/01/2026
+**Date:** 12/07/2026
 ---
 ## 1. Introduction
 
-Geoface is a mobile-based classroom attendance application that combines geofencing and facial recognition to verify student presence and identity. It is designed for students and instructors, allowing students to check in within a predefined classroom boundary while instructors manage attendance records and make corrections when necessary. The system provides a privacy-conscious attendance solution that operates independently of the Canvas database while maintaining a Canvas-aligned attendance model.
+Geoface is a mobile-based classroom attendance application that combines geofencing and facial recognition to verify student presence and identity. It is designed for students and instructors, allowing students to check in within a predefined classroom boundary while instructors manage attendance records and make corrections when necessary. The system provides a privacy-conscious attendance solution that operates independently of the Canvas database while maintaining a Canvas-aligned attendance model. Administrators manage user accounts, course assignments, and student enrollments.
 
 ---
 ## 2. System Requirements
@@ -18,10 +18,11 @@ Geoface is a mobile-based classroom attendance application that combines geofenc
 - Python 3.12
 - Node.js with npm
 - Chromium or Firefox desktop browser
-- Docker Desktop and WSL2
+- Docker Desktop with WSL2 integration (Windows) or Docker with Docker Compose (macOS)
 - Location permissions enabled on the system/browser
+- Curl
 
-_
+---
 ### Student
 **Hardware**
 - Android 13+ or iOS 16+
@@ -30,12 +31,10 @@ _
 
 
 **Software**
-- Expo Go app
-- Location permissions enabled
+- Compatible Expo Go app or development build
+- Precise location permissions enabled
 - Camera permissions enabled
 - Active internet connection
-
-_
 
 ---
 ## 3. Installation Guide
@@ -58,13 +57,26 @@ _
 
 **Step 4:** Open Docker Desktop to start it.
 
-**Step 5:** Open the folder named "unt-biometric-attendance-prototype-main" and open a command prompt or terminal from that folder.
+**Step 5:** Open the folder named "unt-biometric-attendance-prototype-main" and open a Bash terminal from that folder. Windows users should use their WSL2 terminal.
 
-**Step 6:** Type the following commands in the opened command prompt or terminal and press enter one at a time in that order.
+**Step 6:** Type the following commands in the opened terminal and press enter one at a time in that order.
+
 ```bash
+cd backend
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+cd ..
 cd react_demo/reactDemo
 npm install
+cd ../..
 ```
+
+**Step 7:** Open the file `react_demo/reactDemo/constants/api.ts` and replace the configured mobile IP address with the LAN IPv4 address of the computer hosting the FastAPI backend.
+
+The student device must be able to communicate with the backend computer over the local network. Additional network configuration may be required when using WSL2.
+
+Refer to the Physical Device Testing section in the [README](./README.md) for additional instructions.
 
 ### Student
 **Step 1:** Downlaod the Expo Go App from the App Store
@@ -80,15 +92,21 @@ chmod +x start-dev.sh
 ./start-dev.sh
 ```
 
+The startup script automatically starts Tile38, initializes a missing SQLite database, generates a local JWT secret if necessary, starts FastAPI, and launches Expo.
+
+For a fresh installation, follow the Initial Database & Account Setup section in the [README](./README.md) to create the initial administrator and configure instructor accounts, courses, and student enrollments.
+
 **Step 3:** The command prompt or terminal will display a QR code. Press the "w" key and it will open up a browser and open the login screen.
 
 <img src="images/ExampleCode.png" width="600" height="auto">
 
 **Step 4:** Login to your account with your proper credentials
 ### Student
-**Step 1a:** If you have an Apple mobile Device, in a browser (like Safari), enter the full link that the instructor gives you that starts with the “http://” open the link.
+**Step 1a:** If you have an Apple mobile device, scan the QR code displayed in the Expo terminal using the device camera and open the application using a compatible Expo client.
 
-**Step 1b:** If you have a non-Apple mobile device, in the Expo Go app, enter the full link that the instructor gives you that starts with the “exp://” under where it says “Enter URL” and press the “Connect” button into the Expo Go app.
+**Step 1b:** If you have an Android mobile device, scan the QR code using the compatible Expo client.
+
+The mobile device must be able to communicate with the computer hosting the backend and frontend services.
 
 **Step 2a:** If you are a student that has already enrolled, then simply login to your account with the proper credentials and skip the next steps.
 
@@ -101,10 +119,12 @@ chmod +x start-dev.sh
 **Step 5:** The phone should open the camera and ask to put your face in the frame of the camera on screen. Place your face in the center of the screen and wait like that until it goes back to the login screen.
 
 **Step 6:** Login with your new account.
+
+Student registration does not automatically enroll students into courses. An administrator must enroll the student into the appropriate course before the student can participate in its attendance sessions.
 ---
 ## 5. Features & Functions
 ### Feature 1: Student Facial Recognition Verification and Data Registration
-**Description:** This feature allows students to register their facial data and verify their identity during attendance check-in. Students enroll their facial information through the mobile application, which is later used to confirm their identity. Facial recognition is performed locally on the device without storing raw facial images.
+**Description:** This feature allows students to register their facial data and verify their identity during attendance check-in. Students enroll their facial information through the mobile application, which is later used to confirm their identity. Facial recognition is performed by the backend using camera frames submitted by the mobile application. Facial templates are stored as binary embeddings within SQLite.
 
 **How to Use It:** 
 1. Open the student application on a mobile device.
@@ -114,20 +134,22 @@ chmod +x start-dev.sh
 5. Position your face inside the camera frame and follow the instructions to register your facial data.
 6. Once registration is completed, log into the student application.
 7. When an instructor starts an attendance session, select the Check In button on the student dashboard.
-8. Position your face within the camera frame to verify your identity.
-9. Facial Verification is successful, followed by proceeding with the geofence check-in process.
+8. Complete geofence verification to confirm that you are within the classroom boundary.
+9. Position your face within the camera frame and complete facial recognition and the displayed liveness verification challenges.
 
 <img src="images/Feat1img1.png" width="200" height="auto" alt="Step 5"> <img src="images/Feat1img2.png" width="200" height="auto" alt="Step 8">
 
 ### Feature 2: Geofence Verification
 **Description:** Geofence verification confirms that a student is physically located within the designated attendance boundary before completing check-in. The instructor establishes a configurable geofence radius around the host device when creating an attendance session. Students must be within this boundary to complete the location verification process.
 
+The instructor may configure the geofence radius between 10 and 25 meters.
+
 **How to Use It:** 
 1. From the instructor dashboard, configure the geofence radius for the attendance session and start the session.
 2. On the student device, log into the mobile application.
-3. Select Check In from the student dashboard and complete the required facial recognition verification.
-4. Move within the designated geofence boundary.
-5. The application allows for checks when the student device is within the session's configured geofence.
+3. Select Check In from the student dashboard.
+4. Move within the designated geofence boundary and complete location verification.
+5. Once location verification succeeds, proceed with facial recognition and liveness verification.
 
 <img src="images/Feat2img1.png" width="auto" height="150" alt="Step 1"> <img src="images/Feat2img2.png" width="200" height="auto" alt="Step 5">
 
@@ -143,13 +165,13 @@ chmod +x start-dev.sh
 <img src="images/Feat3.png" width="auto" height="150" alt="Step 2-3">
 
 ### Feature 4: Attendance Status Classification
-**Description:** This feature automatically classifies student attendance as Present, Late, or Absent based on when students check in relative to the start of the attendance session. Students checking in within 15 minutes of the session starting are classified as Present, while students checking in after 15 minutes are classified as Late. Students who do not check in are classified as Absent.
+**Description:** This feature maintains student attendance classifications as Present, Late, or Absent. Students who successfully complete attendance check-in are initially classified as Present, while students who do not check in are classified as Absent. Instructors may manually adjust attendance classifications when necessary.
 
 **How to Use It:** 
 1. Log into the instructor dashboard and start an attendance session.
-2. Students checking in within 15 minutes of the session starting are classified as Present, while students checking in after 15 minutes are classified as Late. Students who do not check in are classified as Absent.
+2. 2. Students who successfully complete attendance verification are recorded as Present. Students who do not check in are classified as Absent. Instructors may manually adjust attendance classifications when necessary.
 3. After the session is done, check the session that was just completed and it will display the appropriate statuses.
-<img src="images/Feat4.png" width="auto" height="150" alt="Step 3">
+<img src="images/Feat4.PNG" width="auto" height="150" alt="Step 3">
 
 ### Feature 5: Instructor Manual Override
 **Description:** This feature allows instructors to manually change a student's attendance status when a correction is necessary. Instructors can select a different attendance classification and provide a reason for the modification. Once saved, the updated status is reflected in the student's attendance record.
@@ -165,7 +187,7 @@ chmod +x start-dev.sh
 <img src="images/Feat5img1.png" width="auto" height="350" alt="Step 3"> <img src="images/Feat5img2.png" width="auto" height="350" alt="Step 5">
 
 ### Feature 6: Geofence Checks
-**Description:** This feature periodically checks whether a student remains inside the designated geofence during an active attendance session. The system records timestamps when a student enters, exits, or re-enters the geofence. These timestamps are used to determine how long the student remained within the attendance boundary. The documented testing procedure uses a 10-minute wait to guarantee a periodic location check.
+**Description:** This feature periodically verifies whether a student remains inside the designated geofence during an active attendance session. Location verification occurs approximately every 10 seconds following successful check-in. Three consecutive matching geofence results are required to confirm an exit or re-entry event. These timestamps are used to determine how long the student remained within the attendance boundary.
 
 **How to Use It:** 
 1. Open the instructor application through a desktop browser and login.
@@ -174,6 +196,9 @@ chmod +x start-dev.sh
 4. When a student leaves the geofence of the session, the system will record when that event happened and mark the student as leaving the session.
 5. If the student comes back into the session, the system will record when the event happens and mark the student as reentering the session.
 6. At the end of the session, the system will save the records and mark the total time the student was in the session which does not include the time that the student was outside of the geofence.
+
+
+Location collection pauses when a student is confirmed outside the geofence and reaches a distance of at least 100 meters from the geofence center. An intentional location refresh may be required when returning. Periodic presence verification ends when the application detects that the attendance session has ended.
 ---
 ## 6. Troubleshooting examples
 | Problems | Causes | Solutions|
@@ -184,6 +209,10 @@ Student cannot connect to the application with the links | Not connected to the 
 | Facial enrollment fails or gets stuck  | System cannot recognize the face clearly | Move to a brightly lit room where the camera can see your face clearly  |
 | Instructor cannot start or create a new attendance session  | There is an active session already | End the session that is already active and start a new session  |
 | Student is unable to check in while physically inside the geofence boundary.  | The devices settings may not be allowing for an accurate location | Allow location permissions for precise location and retry the check-in process. |
+| Unable to sign in after a fresh installation | Initial accounts have not been created | Follow the Initial Database & Account Setup section in the root README |
+| Startup script fails | Docker is not running | Start Docker before executing the startup script |
+| Mobile application cannot reach the backend | Incorrect API IP address or network configuration | Verify the backend host's LAN IP address in constants/api.ts |
+| Student cannot find their course | Student has not been enrolled | Contact the administrator to verify course enrollment |
 ---
 ## 7. Contact Information
 **Support Email:** 
