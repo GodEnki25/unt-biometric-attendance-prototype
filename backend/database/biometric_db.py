@@ -187,7 +187,7 @@ def current_index(conn, key):
 
 
 def threshold():
-    value = float(os.environ["GEOFACE_DUPLICATE_THRESHOLD"])
+    value = float(os.environ.get("GEOFACE_DUPLICATE_THRESHOLD", "0.70"))
     if not 0 < value <= 1:
         raise BiometricUnavailable("Invalid duplicate threshold.")
     return value

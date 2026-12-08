@@ -269,72 +269,56 @@ Individual development contributions are documented in [`CONTRIBUTIONS.md`](./CO
 
 ## Backend Setup
 
-From the project root:
+Install Python 3.12 and create the virtual environment from the project root.
 
-``` bash
-cd backend
-python3 -m venv .venv
+**Windows Git Bash**
+
+```bash
+py -3.12 -m venv .venv312
+.venv312/Scripts/python.exe -m pip install -r backend/requirements.txt
 ```
 
-### Activate the Virtual Environment
+**macOS, Linux, or WSL**
 
-#### Windows
-
-``` bash
-.venv\\Scripts\\activate
+```bash
+python3.12 -m venv .venv312
+.venv312/bin/python -m pip install -r backend/requirements.txt
 ```
 
-#### WSL / Linux / macOS
+Use a Linux Python installation inside WSL. For a new local database, run `backend/database/init_db.py` with the virtual environment's Python. Set `JWT_SECRET` in the backend environment for authentication.
 
-``` bash
-source .venv/bin/activate
-```
+Start Docker and run Tile38 before testing the geofence workflow. If you're using WSL with Docker Desktop, enable Docker integration for your WSL distribution.
 
-Install backend dependencies:
-
-``` bash
-pip install -r requirements.txt
+```bash
+docker compose -f backend/docker-compose.yml up -d
 ```
 
 ## Frontend Setup
 
-``` bash
-cd react_demo/reactDemo
-npm install
-```
-
-## One-Command Development Startup
-
-The project includes a helper script named `start-dev.sh` in the project root.
-
-### Prerequisite
-
-If using WSL2 with Docker Desktop, start Docker Desktop in Windows first and wait until it is fully running.
-
-From the project root:
+Install Node.js and run the following from the project root.
 
 ```bash
-chmod +x start-dev.sh
-./start-dev.sh
+cd react_demo/reactDemo
+npm ci
 ```
 
-The script will
+## Development Startup
 
-- Verify Docker is available through WSL.
-- Start the Tile38 Docker container.
-- Start the FastAPI backend.
-- Start the Expo frontend using tunnel mode.
+From the project root, start FastAPI and Expo in separate Bash terminals.
 
-When running:
+```bash
+bash start-dev.sh --backend
+```
 
-- FastAPI: `http://127.0.0.1:8000`
-- Swagger API docs: `http://127.0.0.1:8000/docs`
-- Tile38: `localhost:9851`
+```bash
+bash start-dev.sh --lan
+```
 
-Press `Ctrl+c` to stop FastAPI and Expo.
- - Tile38 remains running in Docker after the script exits.
+FastAPI runs with a single worker on port 8000. Open [Swagger UI](http://127.0.0.1:8000/docs) locally. The backend holds a database lock while running and closes the biometric index on shutdown. Biometric requests return HTTP 503 when the biometric service is unavailable.
 
-> This starts the development services used by the project, including the FastAPI backend and Expo frontend.
+To use the Expo tunnel, run `bash start-dev.sh` without arguments. Expo's tunnel serves the frontend. The phone still needs its own network route to the configured backend. The launcher prints the address from [`constants/api.ts`](./react_demo/reactDemo/constants/api.ts).
+
+Press Ctrl+C in each terminal to stop that service. Tile38 runs separately in Docker. Keep `start-dev.sh` saved with LF line endings for Bash.
 
 ---
 
@@ -351,21 +335,15 @@ This dual-validation approach improves attendance accuracy while maintaining pri
 
 ## Physical Device Testing
 
-When testing with Expo Go on a physical device, the device must be able
-to reach the computer running the backend.
+Use a development build of the app on your phone. For a local backend, set `API_BASE` in [`constants/api.ts`](./react_demo/reactDemo/constants/api.ts) to the development computer's reachable LAN IP and port.
 
-``` ts
-const API_BASE =
-  Platform.OS === "web"
-    ? "http://127.0.0.1:8000"
-    : "http://YOUR-DESKTOP-IP:8000";
+```ts
+export const API_BASE = "http://YOUR-DESKTOP-IP:8000";
 ```
 
-- Use the development computer's LAN IP address.
-- Do not use `localhost` or `127.0.0.1` as the mobile backend address.
-- The mobile device and development computer must be able to communicate over the network.
-- The backend must be running before check-in requests can succeed.
--   Camera and location permissions must be granted.
+- Connect the phone and development computer to a network that allows them to reach each other.
+- Start FastAPI before opening the app and grant camera and location permissions.
+- When using a hosted backend, configure its URL and make sure the phone can reach it.
 
 ---
 
@@ -420,8 +398,8 @@ Individual team contributions are documented in
 
 For presentation day:
 
-  1. Run `npm run dev`
-  2. Open Expo Go on mobile device
+  1. Start FastAPI and Expo using the development startup commands above
+  2. Open the development build on the mobile device
   3. Allow Camera permissions
   4. Allow Location permissions
   5. Verify geofence before biometric check-in
