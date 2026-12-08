@@ -179,7 +179,7 @@ Biometric processing is performed by the backend using camera frames submitted b
 - Integrated early geofence and biometric functionality
 - Prepared the MVP for demonstration and evaluation
 
-### Sprint 4 - System Integration & Final Development
+### Sprint 4 - System Integration & Final Prototype Development
 
 - Continued backend API integration
 - Continued facial recognition integration
@@ -195,7 +195,8 @@ Biometric processing is performed by the backend using camera frames submitted b
 
 Capstone II expanded the Capstone I prototype into a functional, end-to-end attendance verification system. Development focused on geospatial validation, real-time presence verification, biometric verification, backend integration, administrative functionality, and improvements to the student and instructor interfaces.
 
-### Real-Time Attendance Tracking
+### Sprint 4-5 - New Feature Addition & Implementation
+### Real-Time Attendance Tracking 
 
 The system extends attendance verification beyond the initial student check-in by performing periodic presence checks during active attendance sessions.
 
@@ -349,7 +350,7 @@ Development included:
 - Improved error handling and user feedback
 - Platform-specific authentication storage using Expo SecureStore and browser sessionStorage
 
-### Testing & Validation
+### Sprint 6-7 - Testing & Validation 
 
 Capstone II included testing of individual components and integrated attendance workflows.
 
@@ -375,11 +376,13 @@ Documented testing procedures and recorded results are maintained in the [`/test
 
 Individual development contributions are documented in [`CONTRIBUTIONS.md`](./CONTRIBUTIONS.md).
 
-### Capstone II Showcase
+### Sprint 8 - Capstone II Showcase 
 
 GeoFace was presented at the University of North Texas Capstone Showcase on December 1, 2026.
 
 Team 3 JetSet earned **First Place** at the showcase, demonstrating the integrated attendance verification system and its student, instructor, and administrative functionality.
+
+<img src="images/Trophy.png" width="auto" height="250" alt="Just Trophy"> <img src="images/GroupPhoto.png" width="670" height="auto" alt="No Face Picture">
 
 ---
 

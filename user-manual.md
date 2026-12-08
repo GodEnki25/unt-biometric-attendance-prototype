@@ -9,6 +9,8 @@ Geoface is a mobile-based classroom attendance application that combines geofenc
 
 ---
 ## 2. System Requirements
+
+
 ### Instructor
 **Hardware**
 - Windows 11 or macOS desktop computer
@@ -21,6 +23,16 @@ Geoface is a mobile-based classroom attendance application that combines geofenc
 - Docker Desktop with WSL2 integration (Windows) or Docker with Docker Compose (macOS)
 - Location permissions enabled on the system/browser
 - Curl
+
+---
+### Admin
+**Hardware**
+- Windows 11 or macOS desktop computer
+- Internet-connected desktop machine
+
+**Software**
+- Access to the project folder and a Bash terminal for initial administrator setup
+- Same software that the Instructor needs
 
 ---
 ### Student
@@ -77,6 +89,69 @@ cd ../..
 The student device must be able to communicate with the backend computer over the local network. Additional network configuration may be required when using WSL2.
 
 Refer to the Physical Device Testing section in the [README](./README.md) for additional instructions.
+
+### Admin
+**Step 1:** Follow the Instructor installation steps to download the project, install its dependencies, and initialize the application database by starting the application.
+
+**Step 2:** Open a separate Bash terminal from the project root and activate the Python virtual environment:
+```bash
+source backend/.venv/bin/activate
+```
+
+**Step 3:** Run the following command to create the initial root administrator. Enter an administrator email and password when prompted:
+```bash
+python - <<'PY'
+from getpass import getpass
+from backend.database.db import get_db_connection
+from backend.services.auth_service import hash_password
+
+email = input("Administrator email: ").strip().lower()
+password = getpass("Administrator password: ")
+
+if not email or not password:
+    raise SystemExit("Email and password are required.")
+
+conn = get_db_connection()
+
+try:
+    existing = conn.execute(
+        "SELECT user_id FROM users WHERE is_root_admin = 1"
+    ).fetchone()
+
+    if existing:
+        raise SystemExit("A root administrator already exists.")
+
+    conn.execute(
+        """
+        INSERT INTO users (
+            full_name,
+            email,
+            password_hash,
+            role,
+            is_active,
+            is_root_admin
+        )
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        (
+            "Root Administrator",
+            email,
+            hash_password(password),
+            "admin",
+            1,
+            1
+        )
+    )
+
+    conn.commit()
+    print("Root administrator created successfully.")
+
+finally:
+    conn.close()
+PY
+```
+
+**Step 4:** Open the application in a desktop browser and sign in through the administrator login interface using the credentials created.
 
 ### Student
 **Step 1:** Downlaod the Expo Go App from the App Store
