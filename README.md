@@ -1,3 +1,4 @@
+
 # GeoFace Prototype
 
 This project implements a mobile-based classroom presence verification system that combines facial recognition, liveness detection, and geofencing to assist instructors with attendance management. The system is developed as part of the University of North Texas Capstone I and Capstone II program and operates independently of the Canvas database while maintaining a Canvas-aligned attendance model.
@@ -19,7 +20,9 @@ Instructors retain authority over attendance records, session management, and ma
 - Instructor-controlled attendance authority
 - Administrator-controlled course assignments and student enrollments
 - Separation of location validation and biometric verification 
-- Privacy-conscious handling of location and biometric information  
+- Privacy-conscious handling of location and biometric information
+- Encrypted biometric template storage and controlled data retention
+- Separation of biometric encryption keys from attendance database records
 
 ---
 
@@ -43,6 +46,13 @@ Instructors retain authority over attendance records, session management, and ma
 - Root administrator account protection
 - Automatic session expiration and backend sesison recovery
 - Location and camera permmission handling
+- AES-GCM encryption of stored biometric templates
+- Duplicate biometric enrollment prevention
+- Configurable biometric retention deadlines
+- Root administrator biometric data management
+- Authenticator-protected biometric deletion
+- Preservation of historical attendance records following biometric deletion
+
 ---
 
 ## System Components
@@ -50,6 +60,8 @@ Instructors retain authority over attendance records, session management, and ma
 ### `/backend` 
 
 FastAPI backend containing API routes, authentication and authorization services, database functionality, Tile38 integration, attendance session management, presense verification logic, and administrative functionality.
+
+The backend also contains biometric encryption, biometric indexing, retention management, secure deletion, and administrator authenticator provisioning functionality.
 
 ### `/biometrics` 
 
@@ -96,6 +108,10 @@ Administrators explicitly assign instructors to courses and enroll students into
 Location services are used for initial attendance verification and periodic classroom presence validation following successful check-in. Periodic location verification is limited to active attendance sessions and is designed to stop when the session ends or when the distance-based privacy cutoff is reached.
 
 Biometric processing is performed by the backend using camera frames submitted by the student mobile application.
+
+Biometric templates are encrypted before persistent storage. Encryption keys and administrator authenticator secrets are maintained separately from the SQLite database in a restricted local directory.
+
+The backend operates using a single FastAPI worker to maintain consistent biometric index and security state management.
 
 ---
 
@@ -252,6 +268,9 @@ Implemented functionality includes:
 - Recovery of unfinished attendance sessions following backend restarts
 - Administrative audit record storage
 - Separation of geospatial validation, biometric verification, and attendance records
+- Single-worker biometric service management
+- Biometric encryption key provisioning and generation management
+- Offline migration of legacy biometric records
 
 ### Biometric Verification Integration
 
@@ -263,15 +282,41 @@ Implemented functionality includes:
 - Facial detection and embedding generation using InsightFace
 - Collection of seven accepted enrollment captures
 - Selection and storage of three representative facial templates
-- Binary storage of normalized facial embeddings within SQLite
+- Encrypted binary storage of normalized facial embeddings within SQLite
 - Facial matching against previously enrolled biometric templates
 - Interactive liveness verification using MediaPipe
 - Multiple successful facial matches during identity verification
 - Image quality validation and low-light processing
 - Short-lived, single-use biometric verification for attendance check-in
 - Performance optimization of biometric processing and verification
+- In-memory biometric indexing to support efficient facial template matching
+- Duplicate biometric enrollment detection across student accounts
 
 The enrollment pipeline also generates and stores periocular biometric templates for future evaluation. Periocular recognition is not currently used to authorize attendance check-in.
+
+### Biometric Security & Data Retention
+
+Biometric security functionality was expanded to protect stored student biometric templates and provide controlled management of sensitive biometric information.
+
+Implemented functionality includes:
+
+- AES-GCM encryption of stored biometric templates
+- Separate storage of biometric encryption keys outside the SQLite database
+- Generation-specific biometric encryption keys
+- Duplicate biometric enrollment prevention
+- Configurable biometric retention deadlines
+- Restriction of biometric enrollment after the configured retention deadline
+- Root administrator access to biometric data management
+- Time-based One-Time Password (TOTP) verification for biometric deletion
+- Authenticator attempt limiting and code replay prevention
+- Administrative audit records for biometric deletion
+- Deletion of student biometric templates and the associated generation encryption key
+- Preservation of historical attendance records following biometric deletion
+- Prevention of biometric check-in using deleted biometric profiles
+
+The biometric retention deadline determines when the authorized root administrator may initiate biometric deletion. Deletion requires a valid authenticator code and is not performed automatically when the deadline is reached.
+
+A new biometric retention period requires a new biometric generation and encryption key. Students must enroll again before biometric verification can resume using their new profiles.
 
 ### Student Functionality
 
@@ -289,6 +334,7 @@ Implemented functionality includes:
 - Viewing current attendance and presence information
 - Viewing historical attendance records
 - Camera and precise location permission handling
+- Duplicate biometric enrollment prevention
 
 Students are not automatically enrolled into courses following registration. Course enrollment is managed explicitly through administrative functionality.
 
@@ -329,6 +375,13 @@ Implemented functionality includes:
 - Restricting elevated administrative operations
 - Recording administrative actions
 - Monitoring backend connectivity
+- Viewing the current biometric retention period
+- Viewing the number of enrolled student biometric profiles
+- Viewing the configured biometric retention deadline
+- Initiating authorized biometric deletion following the retention deadline
+- Authenticator-protected confirmation of biometric deletion
+
+Biometric data management and deletion are restricted to the root administrator.
 
 Administrative password reset, manual session recovery, administrative attendance corrections, system log viewing, and application settings remain potential future improvements.
 
@@ -349,6 +402,8 @@ Development included:
 - Consistent application styling and visual components
 - Improved error handling and user feedback
 - Platform-specific authentication storage using Expo SecureStore and browser sessionStorage
+- Integrated biometric data management interface within the administrator dashboard
+- Biometric retention status and secure deletion confirmation interface
 
 ### Sprint 6-7 - Testing & Validation 
 
@@ -432,6 +487,10 @@ Team 3 JetSet earned **First Place** at the showcase, demonstrating the integrat
 - Role-Based Access Control (RBAC)
 - Environment-Based Secret Configuration
 - Browser sessionStorage
+- Cryptography
+- AES-GCM authenticated encryption
+- PyOTP
+- Time-based One-Time Passwords (TOTP)
 
 ### Development & Project Management
 
@@ -454,6 +513,7 @@ Team 3 JetSet earned **First Place** at the showcase, demonstrating the integrat
 - curl
 - Compatible Expo Go application or development build
 - Physical mobile device with camera and GPS capabilities
+- Authenticator application for root administrator biometric deletion
 
 When using Windows with WSL2, Docker Desktop must be running with WSL integration enabled.
 
@@ -463,13 +523,13 @@ From the project root:
 
 ```bash
 cd backend
-python3 -m venv .venv
+python3.12 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 cd ..
 ```
 
-Python 3.12 is recommended for compatibility with the biometric processing dependencies.
+Python 3.12 is required by the development startup script for compatibility with the biometric processing dependencies.
 
 ## Frontend Setup
 
@@ -491,11 +551,109 @@ Before testing on a physical mobile device, replace the configured mobile IP add
 
 Refer to the Physical Device Testing section for additional configuration instructions.
 
+## Biometric Security Configuration
+
+The biometric service requires a local encryption key, a biometric generation identifier, and a configured retention deadline.
+
+These values must be configured before biometric enrollment and verification can be performed.
+
+### Configure the Biometric Environment
+
+From the project root, activate the backend virtual environment:
+
+```bash
+source backend/.venv/bin/activate
+```
+
+Create a restricted directory outside the project repository for biometric encryption keys and administrator authenticator secrets:
+
+```bash
+mkdir -p "$HOME/geoface-secrets"
+chmod 700 "$HOME/geoface-secrets"
+```
+
+Configure the biometric environment variables:
+
+```bash
+export GEOFACE_BIOMETRIC_SECRETS="$HOME/geoface-secrets"
+export GEOFACE_BIOMETRIC_GENERATION="local-01"
+export GEOFACE_BIOMETRIC_DEADLINE="2027-05-31T23:59:59-05:00"
+```
+
+The retention deadline shown above is an example for local evaluation. Select an appropriate future deadline for the intended retention period.
+
+| Environment Variable | Description |
+| --- | --- |
+| `GEOFACE_BIOMETRIC_SECRETS` | Absolute path to the restricted directory containing biometric encryption keys and authenticator secrets |
+| `GEOFACE_BIOMETRIC_GENERATION` | Unique identifier for the current biometric retention period |
+| `GEOFACE_BIOMETRIC_DEADLINE` | Retention deadline in ISO 8601 format with an explicit UTC offset |
+
+These environment variables must be available to the backend process each time the application starts.
+
+If a new terminal is opened, configure the environment variables again before starting the application.
+
+### Initialize the Database
+
+If the local database has not already been initialized, run:
+
+```bash
+python backend/database/init_db.py
+```
+
+### Provision the Biometric Encryption Key
+
+With the FastAPI backend stopped, run:
+
+```bash
+python -m backend.biometric_tool \
+    --database backend/database/attendance.db \
+    provision-key
+```
+
+This creates a generation-specific encryption key within the configured secrets directory.
+
+Only provision a key once for each new biometric generation. Existing encryption keys must be retained while their associated biometric profiles are in use.
+
+Do not overwrite, regenerate, or delete an existing encryption key manually.
+
+### Existing Biometric Database Migration
+
+Existing databases containing legacy unencrypted biometric templates require explicit offline migration before those templates can be used with the encrypted biometric service.
+
+This step is not required for a fresh database without legacy biometric profiles.
+
+Back up the existing database securely and stop FastAPI before performing the migration.
+
+After configuring the biometric environment and provisioning the encryption key, run:
+
+```bash
+python -m backend.biometric_tool \
+    --database backend/database/attendance.db \
+    migrate --confirm
+```
+
+Database backups containing biometric information must be protected and managed according to the applicable retention policy.
+
+### Biometric Service Availability
+
+The backend runs with a single FastAPI worker and maintains a database lock to prevent concurrent biometric workers from accessing the same biometric security state.
+
+Biometric API requests may return HTTP 503 Service Unavailable when:
+
+- Required biometric environment variables are missing or invalid.
+- The configured encryption key is unavailable.
+- Existing biometric records require offline migration.
+- The biometric service cannot safely access its configured security state.
+
+If the biometric management interface is unavailable, verify the environment variables, retention deadline, encryption key, and backend configuration before attempting to modify or reset the database.
+
 ## One-Command Development Startup
 
 The project includes a helper script named `start-dev.sh` in the project root.
 
 Before running the script, ensure that the backend and frontend dependencies have been installed and Docker is running.
+
+Complete the biometric security configuration before starting the application if biometric functionality is required.
 
 From the project root:
 
@@ -514,6 +672,10 @@ The startup script performs the following operations:
 6. Starts the FastAPI backend.
 7. Waits for the backend to become available.
 8. Starts the Expo frontend using LAN mode.
+
+The startup script validates the Python 3.12 environment and launches FastAPI using a single worker.
+
+Biometric encryption keys and administrator authenticator secrets are provisioned separately and are not automatically generated by the startup script.
 
 ### Local Services
 
@@ -619,6 +781,58 @@ PY
 
 The administrator can now sign in through the administrator login interface using the credentials entered during account creation.
 
+### Configure the Root Administrator Authenticator
+
+The biometric deletion functionality requires an authenticator to be provisioned for the root administrator account.
+
+Stop the FastAPI backend before provisioning the authenticator. Ensure the biometric environment variables are configured in the current terminal.
+
+From the project root, activate the backend virtual environment:
+
+```bash
+source backend/.venv/bin/activate
+```
+
+Identify the root administrator's user ID:
+
+```bash
+python - <<'PY'
+from backend.database.db import get_db_connection
+
+conn = get_db_connection()
+
+try:
+    row = conn.execute(
+        "SELECT user_id FROM users WHERE is_root_admin = 1"
+    ).fetchone()
+
+    if row:
+        print("Root administrator user ID:", row[0])
+    else:
+        print("No root administrator found.")
+finally:
+    conn.close()
+PY
+```
+
+Provision the authenticator using the root administrator's actual user ID:
+
+```bash
+read -r -p "Root administrator user ID: " ROOT_ADMIN_ID
+
+python -m backend.biometric_tool \
+    --database backend/database/attendance.db \
+    provision-mfa "$ROOT_ADMIN_ID"
+```
+
+The provisioning process creates an administrator-specific TOTP secret within the configured biometric secrets directory.
+
+Configure a compatible authenticator application using the provisioned secret. The authenticator application generates time-based verification codes used to authorize biometric deletion.
+
+Authenticator secrets must remain private and must not be included in the repository, screenshots, shared documentation, or demonstration recordings.
+
+Restart the application after provisioning is complete.
+
 ### Configure the Application
 
 After signing in as the administrator:
@@ -630,6 +844,30 @@ After signing in as the administrator:
 5. Enroll the student into the course.
 6. Have the student complete facial enrollment.
 7. Sign in as the instructor and begin an attendance session.
+
+### Biometric Data Management
+
+The root administrator can access the Biometric Data Management interface from the administrator dashboard.
+
+The interface provides:
+
+- Current biometric retention status
+- Number of enrolled student biometric profiles
+- Configured biometric retention deadline
+- Biometric deletion availability
+- Authenticator-protected deletion confirmation
+
+Biometric deletion remains unavailable until the configured retention deadline has been reached.
+
+After the deadline, the root administrator may initiate deletion and confirm the operation using a valid authenticator code.
+
+Successful deletion removes student biometric templates and the associated generation encryption key. Existing attendance records remain available for review and export.
+
+Biometric verification cannot resume using the deleted profiles.
+
+To begin a new retention period, stop the backend, configure a new biometric generation identifier and future retention deadline, and provision a new encryption key. Students must complete biometric enrollment again.
+
+Previously deleted biometric generations must not be reused.
 
 ### Optional Demonstration Data
 
@@ -657,6 +895,17 @@ The database persists between application restarts and is excluded from version 
 
 JWT secrets, local databases, and personal biometric information should not be distributed with the submitted source code.
 
+The biometric service also maintains local security state and worker lock files:
+
+- `backend/database/attendance.db.biometric-state`
+- `backend/database/attendance.db.biometric-lock`
+
+These runtime files are excluded from version control.
+
+Biometric security state must be preserved between application restarts. It must not be manually deleted to bypass biometric retention or deletion controls.
+
+Biometric encryption keys and administrator authenticator secrets are stored outside the project repository and must not be committed to version control.
+
 ---
 
 ## Key Innovation
@@ -670,6 +919,8 @@ GeoFace combines three complementary attendance verification mechanisms:
 Unlike attendance systems that rely exclusively on an initial check-in, GeoFace records confirmed classroom exit and re-entry events and calculates cumulative time spent within the geofence.
 
 This approach provides instructors with additional attendance information while maintaining instructor authority over final attendance decisions.
+
+GeoFace also separates sensitive biometric information from historical attendance records, allowing authorized biometric deletion without removing the institution's attendance history.
 
 ---
 
@@ -741,6 +992,7 @@ Local deployment is intended for development, testing, and academic evaluation.
 - SQLite provides persistent local database storage.
 - Expo serves the application frontend.
 - Physical mobile devices communicate with the backend over the local network.
+- Biometric encryption keys and authenticator secrets are maintained in a restricted directory outside the project repository.
 
 ### Remote Server Deployment
 
@@ -768,6 +1020,8 @@ The separation of frontend, backend, database, and geospatial services allows th
 
 A production deployment would require additional security, scalability, privacy, database management, and institutional integration review.
 
+Institutional deployment would also require formal biometric retention policies, secure encryption key management, administrator authenticator management, and approved procedures for biometric enrollment and deletion.
+
 ---
 
 # Testing
@@ -793,11 +1047,20 @@ Testing areas include:
 - Attendance history and CSV export
 - Local and remote backend connectivity
 - Complete attendance verification workflows
+- Duplicate biometric enrollment prevention
+- Biometric retention deadline enforcement
+- Authenticator-protected biometric deletion
+- Attendance record preservation following biometric deletion
+- Biometric verification availability following biometric deletion
 
 Documented test procedures and results are available in:
 
 - [`testing/test-cases.md`](./testing/test-cases.md)
 - [`testing/test-results.md`](./testing/test-results.md)
+
+Additional automated biometric tests are maintained in:
+
+- [`testing/test_geo_biometrics.py`](./testing/test_geo_biometrics.py)
 
 Historical test documentation may reference earlier system configurations used during development.
 
@@ -816,15 +1079,22 @@ GeoFace was developed with privacy-conscious attendance verification as a core d
 - Attendance-related entry, exit, and re-entry events are recorded for attendance calculations.
 - Facial recognition is performed during enrollment and attendance verification.
 - Camera frames are processed by the backend to generate and compare biometric templates.
-- Biometric templates are stored as binary embeddings within SQLite.
+- Biometric templates are stored as AES-GCM encrypted binary embeddings within SQLite.
 - Passwords are securely hashed using Argon2.
 - Authentication and authorization are managed through JWT and role-based access controls.
 - Instructors retain authority over attendance records and manual corrections.
 - Administrators manage user accounts, course assignments, and student enrollments.
+- Biometric encryption keys are stored separately from the SQLite database.
+- Duplicate biometric enrollment detection helps prevent the same biometric identity from being registered under multiple student accounts.
+- Biometric retention deadlines are configurable through the backend environment.
+- Biometric deletion requires root administrator authorization and a valid authenticator code.
+- Biometric deletion is restricted until the configured retention deadline has been reached.
+- Historical attendance records are preserved following biometric deletion.
+- Administrator biometric deletion actions are recorded for auditing.
 
-Biometric templates remain sensitive personal information. Binary storage does not constitute encryption, and development logs may contain location or biometric processing information.
+Biometric templates remain sensitive personal information even when encrypted. Development logs may contain location or biometric processing information and must be handled appropriately.
 
-Production deployment would require additional security controls, encrypted communications, biometric data retention and deletion policies, institutional approval, and privacy compliance review.
+Production deployment would require additional security controls, encrypted communications, institutional biometric data retention and deletion policies, informed consent procedures, institutional approval, and privacy compliance review.
 
 ---
 
@@ -845,21 +1115,46 @@ The following procedure can be used to evaluate the integrated GeoFace attendanc
 1. Install the required backend and frontend dependencies.
 2. Configure the local backend API address.
 3. Start Docker.
-4. Run `./start-dev.sh` from the project root.
-5. Open the web application by pressing `w` in the Expo terminal.
-6. Create the initial administrator account if using a fresh database.
-7. Configure instructor accounts, courses, and student enrollments.
-8. Open the student application on a compatible mobile device.
-9. Grant camera and precise location permissions.
-10. Complete student facial enrollment.
-11. Start an attendance session from the instructor dashboard.
-12. Complete geofence and biometric attendance verification.
-13. Verify the student's attendance record on the instructor dashboard.
-14. Test classroom exit and re-entry detection.
-15. End the attendance session.
-16. Review attendance history, manual overrides, and CSV export functionality.
+4. Complete the biometric environment configuration and encryption key provisioning.
+5. Run `./start-dev.sh` from the project root.
+6. Open the web application by pressing `w` in the Expo terminal.
+7. Create the initial administrator account if using a fresh database.
+8. Configure instructor accounts, courses, and student enrollments.
+9. Open the student application on a compatible mobile device.
+10. Grant camera and precise location permissions.
+11. Complete student facial enrollment.
+12. Start an attendance session from the instructor dashboard.
+13. Complete geofence and biometric attendance verification.
+14. Verify the student's attendance record on the instructor dashboard.
+15. Test classroom exit and re-entry detection.
+16. End the attendance session.
+17. Review attendance history, manual overrides, and CSV export functionality.
 
 All evaluation procedures can be performed using locally hosted application services without requiring access to the original development servers.
+
+### Biometric Security Evaluation
+
+The following additional procedures can be used to evaluate biometric security and retention functionality using a dedicated demonstration database:
+
+1. Complete biometric enrollment for a test student.
+2. Attempt to enroll the same biometric identity under another student account.
+3. Verify that duplicate biometric enrollment is rejected.
+4. Sign in as the root administrator.
+5. Open the Biometric Data Management interface.
+6. Review the number of enrolled biometric profiles and configured retention deadline.
+7. Verify that deletion is unavailable before the retention deadline.
+8. End any active attendance sessions.
+9. Stop the backend and configure an expired retention deadline for the dedicated demonstration environment.
+10. Restart the application using the existing biometric generation.
+11. Open the Biometric Data Management interface.
+12. Initiate biometric deletion and confirm using the provisioned administrator authenticator.
+13. Verify that the enrolled biometric profiles have been removed.
+14. Verify that biometric attendance check-in using the deleted profiles is unavailable.
+15. Verify that historical attendance records remain accessible.
+
+Biometric deletion is destructive and should only be evaluated using a dedicated demonstration environment with authorized test biometric profiles.
+
+A new biometric generation and encryption key must be provisioned before beginning another biometric retention period.
 
 ---
 
@@ -890,6 +1185,8 @@ Current limitations and potential improvements include:
 - Additional validation of periocular biometric recognition.
 - Expanded administrative functionality, including password resets and system log viewing.
 - Automated biometric data retention and deletion policies.
+- Automated biometric generation and retention period management.
+- Institutional encryption key management and administrator authenticator recovery procedures.
 - Expanded automated testing and performance benchmarking.
 - Production-level security, scalability, and database infrastructure.
 - Potential Canvas API integration following institutional authorization.

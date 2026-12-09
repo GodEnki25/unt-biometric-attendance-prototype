@@ -1,5 +1,3 @@
-
-from threading import RLock
 from time import monotonic
 
 import cv2
@@ -7,10 +5,10 @@ import numpy as np
 from fastapi import APIRouter, Depends, File, UploadFile
 
 from backend.database.biometric_db import (
-    get_face_embedding,
-    get_periocular_embedding
+    get_biometric_templates
 )
 from backend.database.db import get_db_connection
+from backend.services.biometric_security import DuplicateBiometric, active_key, gate
 from backend.services.token_service import get_current_user
 from biometrics.backend.enrollment.enrollment_layer import EnrollmentManager
 from biometrics.backend.verification.verification_layer import Verifier
@@ -32,10 +30,10 @@ MIN_BRIGHTNESS = 40
 MAX_BRIGHTNESS = 215
 MIN_SHARPNESS = 30.0
 
-_enrollment_lock = RLock()
+_enrollment_lock = gate
 _enrollment_started = {}
 
-_verification_lock = RLock()
+_verification_lock = gate
 
 
 async def get_frame(file: UploadFile):
@@ -174,6 +172,7 @@ def start_frame_enrollment(
     user_id = current_user["user_id"]
 
     with _enrollment_lock:
+        active_key()
         if is_already_enrolled(user_id):
             clear_enrollment(user_id)
 
@@ -230,6 +229,7 @@ def enroll_frame(
             }
 
         with _enrollment_lock:
+            active_key()
             if is_already_enrolled(user_id):
                 clear_enrollment(user_id)
 
@@ -294,6 +294,12 @@ def enroll_frame(
 
             return result
 
+    except DuplicateBiometric:
+        return {
+            "status": "enrollment_error",
+            "message": "A biometric enrollment already exists."
+        }
+
     except Exception:
         print(
             "[ENROLL] Frame processing failed for user:",
@@ -339,13 +345,13 @@ async def verify_face(
         }
 
     with _verification_lock:
+        active_key()
         if user_id not in verification_sessions:
 
             revoke_verification(user_id)
 
-            stored_embedding = get_face_embedding(
-                user_id
-            )
+            templates = get_biometric_templates(user_id)
+            stored_embedding = templates["face"]
 
             if stored_embedding is None:
                 print(
@@ -357,9 +363,7 @@ async def verify_face(
                     "status": "face_not_enrolled"
                 }
 
-            stored_periocular = get_periocular_embedding(
-                user_id
-            )
+            stored_periocular = templates["periocular"]
 
             try:
                 verification_sessions[user_id] = Verifier(
@@ -452,3 +456,13 @@ def cancel_verification(
     return {
         "status": "cancelled"
     }
+
+
+def clear_biometric_runtime():
+    with gate:
+        enrollment_manager.sessions.clear()
+        _enrollment_started.clear()
+        verified_users.clear()
+        verified_at.clear()
+        for user_id in list(verification_sessions):
+            clear_verification(user_id)

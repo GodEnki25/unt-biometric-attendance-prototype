@@ -8,6 +8,7 @@ from backend.services.tile38_service import check_geofence
 from backend.routes.geofence import (ACTIVE_SESSION, expire_session_if_needed,)
 from backend.services.token_service import get_current_user, require_instructor
 from biometrics.backend.api import consume_verification
+from backend.services.biometric_security import gate
 
 
 router = APIRouter()
@@ -194,6 +195,7 @@ async def checkin(
     conn = get_db_connection()
     cursor = conn.cursor()
 
+    gate.acquire()
     try:
         if (
             not ACTIVE_SESSION["is_open"]
@@ -411,8 +413,11 @@ async def checkin(
         }
 
     finally:
-        await file.close()
-        conn.close()
+        try:
+            conn.close()
+        finally:
+            gate.release()
+            await file.close()
 
 
 # =========================

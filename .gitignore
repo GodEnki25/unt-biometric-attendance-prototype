@@ -153,3 +153,6 @@ venv/
 *.sqlite3
 .venv312/
 *.db-*
+# Biometric runtime files
+*.db.biometric-lock
+*.db.biometric-state

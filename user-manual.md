@@ -1,11 +1,14 @@
+
 # GeoFace (Attendance Verification Software using Facial Recognition and Geofencing) – User Manual
-**Version:** 1.3
+**Version:** 1.4
 **Team Name:** Team 3 JetSet
-**Date:** 12/07/2026
+**Date:** 12/08/2026
 ---
 ## 1. Introduction
 
 Geoface is a mobile-based classroom attendance application that combines geofencing and facial recognition to verify student presence and identity. It is designed for students and instructors, allowing students to check in within a predefined classroom boundary while instructors manage attendance records and make corrections when necessary. The system provides a privacy-conscious attendance solution that operates independently of the Canvas database while maintaining a Canvas-aligned attendance model. Administrators manage user accounts, course assignments, and student enrollments.
+
+The system also provides encrypted biometric template storage, duplicate biometric enrollment prevention, and controlled biometric retention and deletion through the administrator dashboard.
 
 ---
 ## 2. System Requirements
@@ -33,6 +36,7 @@ Geoface is a mobile-based classroom attendance application that combines geofenc
 **Software**
 - Access to the project folder and a Bash terminal for initial administrator setup
 - Same software that the Instructor needs
+- Compatible authenticator application for root administrator biometric deletion
 
 ---
 ### Student
@@ -90,8 +94,12 @@ The student device must be able to communicate with the backend computer over th
 
 Refer to the Physical Device Testing section in the [README](./README.md) for additional instructions.
 
+**Step 8:** Follow the Biometric Security Configuration section in the [README](./README.md) to configure the biometric environment variables, initialize the database if necessary, and provision the biometric encryption key before starting the application.
+
+Biometric enrollment and verification require a configured biometric generation, encryption key, and retention deadline. The environment variables must be available in the terminal used to start the application.
+
 ### Admin
-**Step 1:** Follow the Instructor installation steps to download the project, install its dependencies, and initialize the application database by starting the application.
+**Step 1:** Follow the Instructor installation steps to download the project, install its dependencies, and initialize the application database.
 
 **Step 2:** Open a separate Bash terminal from the project root and activate the Python virtual environment:
 ```bash
@@ -153,6 +161,10 @@ PY
 
 **Step 4:** Open the application in a desktop browser and sign in through the administrator login interface using the credentials created.
 
+**Step 5:** To enable secure biometric deletion, follow the Configure the Root Administrator Authenticator section in the [README](./README.md). The backend must be stopped during authenticator provisioning.
+
+The authenticator application generates time-based verification codes required when the root administrator initiates biometric deletion. The authenticator secret must remain private and must not be shared or included in the project repository.
+
 ### Student
 **Step 1:** Downlaod the Expo Go App from the App Store
 
@@ -161,6 +173,8 @@ PY
 ### Instructor
 **Step 1:** Open the folder named "unt-biometric-attendance-prototype-main" and locate the file named "start-dev.sh".
 
+Before starting the application, ensure the biometric environment variables are configured in the current terminal. Refer to the Biometric Security Configuration section in the [README](./README.md).
+
 **Step 2:** Open a command prompt or terminal from that folder and Type the following commands in the opened command prompt or terminal and press enter one at a time in that order.
 ```bash
 chmod +x start-dev.sh
@@ -168,6 +182,8 @@ chmod +x start-dev.sh
 ```
 
 The startup script automatically starts Tile38, initializes a missing SQLite database, generates a local JWT secret if necessary, starts FastAPI, and launches Expo.
+
+The startup script requires Python 3.12 and starts FastAPI using a single worker. Biometric encryption keys and administrator authenticator secrets must be provisioned separately.
 
 For a fresh installation, follow the Initial Database & Account Setup section in the [README](./README.md) to create the initial administrator and configure instructor accounts, courses, and student enrollments.
 
@@ -196,10 +212,26 @@ The mobile device must be able to communicate with the computer hosting the back
 **Step 6:** Login with your new account.
 
 Student registration does not automatically enroll students into courses. An administrator must enroll the student into the appropriate course before the student can participate in its attendance sessions.
+
+The system checks for duplicate biometric identities during facial enrollment. Students whose biometric identity is already registered under another account will not be able to complete duplicate biometric enrollment.
+
+Students must complete biometric enrollment again when a new biometric retention period begins following the deletion of their previous biometric profiles.
+
+### Admin
+**Step 1:** Open the application in a desktop browser after the backend and frontend services have started.
+
+**Step 2:** Sign in through the administrator login interface using the appropriate administrator credentials.
+
+**Step 3:** From the administrator dashboard, select Manage Users to create and manage student, instructor, and administrator accounts.
+
+**Step 4:** Select Manage Courses to create courses, assign instructors, and enroll students into their appropriate courses.
+
+**Step 5:** If signed in as the root administrator, select Manage Biometrics to view biometric retention information and manage biometric deletion when available.
+
 ---
 ## 5. Features & Functions
 ### Feature 1: Student Facial Recognition Verification and Data Registration
-**Description:** This feature allows students to register their facial data and verify their identity during attendance check-in. Students enroll their facial information through the mobile application, which is later used to confirm their identity. Facial recognition is performed by the backend using camera frames submitted by the mobile application. Facial templates are stored as binary embeddings within SQLite.
+**Description:** This feature allows students to register their facial data and verify their identity during attendance check-in. Students enroll their facial information through the mobile application, which is later used to confirm their identity. Facial recognition is performed by the backend using camera frames submitted by the mobile application. Facial templates are stored as AES-GCM encrypted binary embeddings within SQLite. Biometric encryption keys are stored separately from the database.
 
 **How to Use It:** 
 1. Open the student application on a mobile device.
@@ -274,6 +306,59 @@ The instructor may configure the geofence radius between 10 and 25 meters.
 
 
 Location collection pauses when a student is confirmed outside the geofence and reaches a distance of at least 100 meters from the geofence center. An intentional location refresh may be required when returning. Periodic presence verification ends when the application detects that the attendance session has ended.
+
+### Feature 7: Administrator User and Course Management
+**Description:** This feature allows administrators to manage user accounts, courses, instructor assignments, and student enrollments through the administrator dashboard. Instructors and students are associated with courses through administrative assignments and enrollments.
+
+**How to Use It:**
+1. Open the administrator application through a desktop browser and login.
+2. Select Manage Users from the administrator dashboard.
+3. Create the necessary instructor and student accounts or manage existing user accounts.
+4. Return to the administrator dashboard and select Manage Courses.
+5. Create a course and enter the required course information.
+6. Assign the appropriate instructor to the course.
+7. Enroll the appropriate students into the course.
+8. Save the changes and verify that the instructor and students can access their assigned course.
+
+Administrators can also modify existing courses, manage user roles, activate or deactivate accounts, and remove students from courses. Elevated administrative operations are restricted according to the administrator's permissions.
+
+### Feature 8: Duplicate Biometric Enrollment Prevention
+**Description:** This feature helps prevent the same biometric identity from being registered under multiple student accounts. During facial enrollment, the backend compares the submitted biometric information against existing enrolled biometric profiles. If a duplicate biometric identity is detected, the enrollment is rejected.
+
+**How to Use It:**
+1. Open the student application on a mobile device.
+2. Select the student Enroll Face option.
+3. Enter the required student registration information.
+4. Complete the facial enrollment process by following the displayed instructions.
+5. If the submitted biometric identity is already registered under another student account, the application will reject the duplicate biometric enrollment.
+6. If duplicate enrollment is detected unexpectedly, contact the administrator for assistance.
+
+Duplicate biometric enrollment prevention is performed automatically during the enrollment process and does not require additional action from the student.
+
+### Feature 9: Biometric Data Management and Secure Deletion
+**Description:** This feature allows the root administrator to manage encrypted student biometric profiles and review the configured biometric retention period. Student biometric templates are protected using AES-GCM encryption, with encryption keys stored separately from the database. Biometric deletion is restricted until the configured retention deadline has been reached and requires confirmation using a valid administrator authenticator code.
+
+**How to Use It:**
+1. Open the administrator application through a desktop browser and login using the root administrator account.
+2. Locate the Biometric Data Management card on the administrator dashboard.
+3. Select Manage Biometrics to open the biometric data management interface.
+4. Review the current retention period status, number of enrolled student profiles, and configured retention deadline.
+5. If the retention period is still active, the deletion option will remain unavailable.
+6. Once the retention deadline has been reached, select the available biometric deletion option.
+7. Open the authenticator application configured for the root administrator account.
+8. Enter the current authenticator verification code and confirm the deletion.
+9. Verify that the enrolled student biometric profiles have been removed.
+
+Biometric deletion removes the student biometric templates and the associated generation encryption key. Historical attendance records remain available to instructors for review and export.
+
+Biometric deletion is not performed automatically when the retention deadline is reached. The root administrator must initiate and authorize the operation.
+
+Following deletion, students cannot complete biometric attendance verification using their deleted biometric profiles. A new biometric generation and encryption key must be provisioned before students can complete biometric enrollment again.
+
+Refer to the Biometric Security Configuration and Biometric Data Management sections in the [README](./README.md) for instructions on configuring a new biometric retention period.
+
+Biometric deletion is a destructive operation and cannot be undone through the application. Only perform deletion when authorized and when the applicable retention deadline has been reached.
+
 ---
 ## 6. Troubleshooting examples
 | Problems | Causes | Solutions|
@@ -288,6 +373,13 @@ Student cannot connect to the application with the links | Not connected to the 
 | Startup script fails | Docker is not running | Start Docker before executing the startup script |
 | Mobile application cannot reach the backend | Incorrect API IP address or network configuration | Verify the backend host's LAN IP address in constants/api.ts |
 | Student cannot find their course | Student has not been enrolled | Contact the administrator to verify course enrollment |
+| Startup script reports an incompatible Python version | Backend virtual environment is not using Python 3.12 | Follow the Backend Setup section in the root README |
+| Biometric service is unavailable or returns HTTP 503 | Missing or invalid biometric configuration, unavailable encryption key, or legacy biometric records requiring migration | Follow the Biometric Security Configuration section in the root README |
+| Biometric Data Management card is not available | User is not signed in as the root administrator or the biometric service is unavailable | Verify the administrator account permissions and biometric service configuration |
+| Duplicate biometric enrollment is rejected | The biometric identity may already be registered under another student account | Use the existing account or contact the administrator for assistance |
+| Biometric deletion is unavailable | The configured retention deadline has not been reached | Wait until the configured retention deadline has been reached |
+| Authenticator verification code is rejected | The code is invalid, expired, previously used, or the authenticator is incorrectly configured | Verify the configured authenticator account and use a new valid verification code |
+| Student cannot complete biometric verification after biometric deletion | The previous biometric profile has been deleted | Contact the administrator to confirm that a new biometric retention period has been configured and complete biometric enrollment again |
 ---
 ## 7. Contact Information
 **Support Email:** 
@@ -303,4 +395,3 @@ AndrewKim13@my.unt.edu
 **Project Repository:** 
 
 https://github.com/GodEnki25/unt-biometric-attendance-prototype
-

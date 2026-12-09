@@ -13,6 +13,8 @@ EXPO_PID=""
 # ==========================================================
 
 cleanup() {
+    local exit_code=$?
+
     trap - EXIT INT TERM
 
     echo
@@ -32,7 +34,7 @@ cleanup() {
     echo "Tile38 remains running in Docker."
     echo
 
-    exit 0
+    exit "$exit_code"
 }
 
 trap cleanup INT TERM
@@ -80,6 +82,11 @@ fi
 
 source "$ROOT/backend/.venv/bin/activate"
 
+if ! python -c 'import sys; sys.exit(sys.version_info[:2] != (3, 12))'; then
+    echo "ERROR: GeoFace requires Python 3.12."
+    exit 1
+fi
+
 # Generate a local JWT secret if no .env file exists.
 if [ ! -f "$ROOT/.env" ]; then
     echo "Generating local authentication configuration..."
@@ -104,7 +111,8 @@ echo "[4/5] Starting FastAPI..."
 
 python -m uvicorn backend.main:app \
     --host 0.0.0.0 \
-    --port 8000 &
+    --port 8000 \
+    --workers 1 &
 
 BACKEND_PID=$!
 
